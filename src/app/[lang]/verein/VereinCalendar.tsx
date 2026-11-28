@@ -44,11 +44,11 @@ const clockFormatter = new Intl.DateTimeFormat("de-DE", {
   hour12: false,
 });
 
-const formatDate = (date: Date) =>
+export const formatDate = (date: Date) =>
   `${weekdayFormatter.format(date)} ${dayMonthFormatter.format(date)}`;
 
 /** "18–22 Uhr", solange beide Zeiten auf der vollen Stunde liegen. */
-const formatTimeRange = (event: CalendarEvent) => {
+export const formatTimeRange = (event: CalendarEvent) => {
   if (event.allDay) return "ganztägig";
 
   const start = clockFormatter.format(event.start);

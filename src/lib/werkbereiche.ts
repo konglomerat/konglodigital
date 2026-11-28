@@ -163,3 +163,44 @@ export const VEREINSPROJEKTE: Vereinsprojekt[] = [
 
 export const findVereinsprojekt = (slug: string) =>
   VEREINSPROJEKTE.find((entry) => entry.slug === slug);
+
+/**
+ * Farbton einer Werkbereichs- oder Projektseite (Kopf, Tint-Sektionen,
+ * Projekte-Fläche). Vier Töne aus dem Entwurf „Werkbereichsseiten“ —
+ * je einer der Terrazzo-Gründe aus dem DS mit seiner passenden Tint-Stufe.
+ */
+export type WerkbereichTone = "gelb" | "braun" | "blau" | "rosa";
+
+const WERKBEREICH_TONES: Record<string, WerkbereichTone> = {
+  darkroom: "blau",
+  printshop: "rosa",
+  neuweltbib: "gelb",
+  buchdruck: "braun",
+  holz: "braun",
+  metall: "blau",
+  laser: "gelb",
+  "3d-druck": "blau",
+  elektronik: "gelb",
+  siebdruck: "rosa",
+  beton: "braun",
+  kunststoffschmiede: "blau",
+  materialvermittlung: "braun",
+  cnc: "gelb",
+  textil: "rosa",
+  riso: "rosa",
+  forum: "rosa",
+  tools2go: "blau",
+  aenderei: "braun",
+  vhc: "gelb",
+};
+
+export const findWerkbereichTone = (slug: string): WerkbereichTone =>
+  WERKBEREICH_TONES[slug] ?? "rosa";
+
+/** Der Terrazzo-Grund (DS-Klasse aus knglmrt-theme.css) je Ton. */
+export const WERKBEREICH_GROUND: Record<WerkbereichTone, string> = {
+  gelb: "knglmrt-terrazzo-hellgelb",
+  braun: "knglmrt-terrazzo-grob-grau",
+  blau: "knglmrt-terrazzo-grob-blau",
+  rosa: "knglmrt-terrazzo-grob-rosa",
+};

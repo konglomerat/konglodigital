@@ -1,4 +1,4 @@
-import Button from "@/components/knglmrt/Button";
+import CmsButton from "./CmsButton";
 import { matchesWerkbereichBlockGroup, type WerkbereichBlockGroup } from "@/lib/werkbereich-content";
 import {
   loadPayloadArchivePosts,
@@ -14,30 +14,12 @@ import PayloadFormBlock, { type CmsForm } from "./PayloadFormBlock";
 import PayloadExtendedBlock from "./PayloadExtendedBlocks";
 import PayloadRichText from "./PayloadRichText";
 import WorkshopBlock from "./WorkshopBlocks";
+import SectionBlock from "./SectionBlocks";
+import WerkbereichFact from "./WerkbereichFacts";
+import type { WerkbereichTone } from "@/lib/werkbereiche";
 import { EditableBlocks } from "../components/page-editor/PageEditor";
 
-function CmsButton({
-  link,
-  primary = false,
-}: {
-  link?: PayloadLink | null;
-  primary?: boolean;
-}) {
-  const href = resolvePayloadLinkHref(link);
-  if (!href || !link?.label) return null;
-  return (
-    <Button
-      href={href}
-      kind={primary || link.appearance !== "outline" ? "primary" : "secondary"}
-      target={link.newTab ? "_blank" : undefined}
-      rel={link.newTab ? "noreferrer" : undefined}
-    >
-      {link.label}
-    </Button>
-  );
-}
-
-function CmsMedia({ media }: { media?: PayloadMedia | string | number | null }) {
+export function CmsMedia({ media }: { media?: PayloadMedia | string | number | null }) {
   if (!media || typeof media !== "object") return null;
   const src = resolvePayloadMediaUrl(media.url);
   if (!src) return null;
@@ -286,10 +268,38 @@ export function PayloadHero({
   );
 }
 
-export default function PayloadBlocks({ blocks: sourceBlocks, werkbereich, area = "layout", blockGroup }: { blocks?: PayloadBlock[] | null; werkbereich?: string; area?: "layout" | "sidebarLayout"; blockGroup?: WerkbereichBlockGroup }) {
+/** `sections`: Sektionen der Werkbereichsseiten · `facts`: Steckbrief-Leiste unter dem Kopf. */
+export type PayloadBlocksVariant = "sections" | "facts";
+
+export default function PayloadBlocks({
+  blocks: sourceBlocks,
+  werkbereich,
+  area = "layout",
+  blockGroup,
+  variant,
+  pageTone = "rosa",
+  heroMediaId,
+}: {
+  blocks?: PayloadBlock[] | null;
+  werkbereich?: string;
+  area?: "layout" | "sidebarLayout";
+  blockGroup?: WerkbereichBlockGroup;
+  variant?: PayloadBlocksVariant;
+  pageTone?: WerkbereichTone;
+  heroMediaId?: string | number | null;
+}) {
   const blocks = sourceBlocks?.filter(block => matchesWerkbereichBlockGroup(block, blockGroup));
   if (!blocks?.length) return null;
   return (
-    <EditableBlocks area={area} blockGroup={blockGroup} items={blocks.map((block, index) => ({ id: String(block.id ?? index), node: <PayloadBlockView key={block.id ?? `${block.blockType}-${index}`} block={block} werkbereich={werkbereich} sidebar={area === "sidebarLayout"} calendarIntro={area === "sidebarLayout" && blocks[index + 1]?.blockType === "appSlot" && blocks[index + 1]?.slot === "calendarUpcoming"} /> }))} />
+    <EditableBlocks area={area} blockGroup={blockGroup} items={blocks.map((block, index) => {
+      const key = block.id ?? `${block.blockType}-${index}`;
+      const view = <PayloadBlockView key={key} block={block} werkbereich={werkbereich} sidebar={area === "sidebarLayout" && variant !== "facts"} calendarIntro={area === "sidebarLayout" && !variant && blocks[index + 1]?.blockType === "appSlot" && blocks[index + 1]?.slot === "calendarUpcoming"} />;
+      const node = variant === "sections"
+        ? <SectionBlock key={key} block={block} pageTone={pageTone} heroMediaId={heroMediaId} werkbereich={werkbereich} fallback={view} />
+        : variant === "facts"
+          ? <WerkbereichFact key={key} block={block} werkbereich={werkbereich} fallback={view} />
+          : view;
+      return { id: String(block.id ?? index), node };
+    })} />
   );
 }
