@@ -197,7 +197,7 @@ function FormBlock({ block }: { block: PayloadBlock }) {
   );
 }
 
-async function PayloadBlockView({ block, werkbereich, sidebar, calendarIntro }: { block: PayloadBlock; werkbereich?: string; sidebar?: boolean; calendarIntro?: boolean }) {
+export async function PayloadBlockView({ block, werkbereich, sidebar, calendarIntro }: { block: PayloadBlock; werkbereich?: string; sidebar?: boolean; calendarIntro?: boolean }) {
   switch (block.blockType) {
     case "workshopInfo":
     case "equipment":

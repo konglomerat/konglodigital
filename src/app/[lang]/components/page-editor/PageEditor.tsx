@@ -303,13 +303,18 @@ export function EditableBlocks({
   items,
   area,
   blockGroup,
+  view,
 }: {
   items: { id: string; node: ReactNode }[];
   area: "layout" | "sidebarLayout";
   blockGroup?: WerkbereichBlockGroup;
+  /** Eigene Ansicht außerhalb des Editors, z. B. Blöcke zu Sektionen gruppiert.
+   *  Im Editor stehen die Blöcke einzeln (`items`), damit jeder bearbeitbar bleibt. */
+  view?: ReactNode;
 }) {
   const context = useContext(EditorContext);
   const [open, setOpen] = useState<string | null>(null);
+  if (!context?.session && view !== undefined) return <div>{view}</div>;
   if (!context?.session)
     return (
       <div>
