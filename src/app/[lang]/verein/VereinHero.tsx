@@ -40,7 +40,7 @@ export default function VereinHero({
 
   return (
     <section className="knglmrt-full-bleed overflow-hidden">
-      <div className="mx-auto grid w-full max-w-[1200px] items-center gap-x-14 gap-y-12 px-4 pb-16 pt-10 md:px-8 md:pb-20 md:pt-16 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="mx-auto grid w-full max-w-[1200px] items-center gap-x-12 gap-y-10 px-4 pb-12 pt-8 md:px-8 md:pb-14 md:pt-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-5">
           {eyebrow ? <p className="knglmrt-caption text-muted-foreground">{eyebrow}</p> : null}
           <h1 lang="de" className="hyphens-auto break-words text-[length:clamp(var(--ui-size-title),6vw,66px)] leading-none">

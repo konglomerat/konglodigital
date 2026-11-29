@@ -97,7 +97,7 @@ export function groupVereinSections(blocks: PayloadBlock[]): Section[] {
 function Band({ ground = "", children }: { ground?: string; children: ReactNode }) {
   return (
     <section className={`knglmrt-full-bleed overflow-x-clip ${ground}`}>
-      <div className="mx-auto w-full max-w-[1200px] px-4 py-14 md:px-8 md:py-20">{children}</div>
+      <div className="mx-auto w-full max-w-[1200px] px-4 py-10 md:px-8 md:py-14">{children}</div>
     </section>
   );
 }
@@ -211,11 +211,11 @@ function OrteSection({ text, list }: { text: PayloadBlock; list?: PayloadBlock }
   const cards = (list?.cards ?? []) as Card[];
   return (
     <Band ground="knglmrt-terrazzo-hellgelb werk-ground-soft">
-      <div className={`grid items-start gap-12 ${list ? "lg:grid-cols-2" : ""}`}>
+      <div className={`grid items-start gap-8 ${list ? "lg:grid-cols-2" : ""}`}>
         <div className="flex min-w-0 flex-col">
           <SectionText data={contentText(text)} />
           <Buttons links={contentLinks(text)} />
-          <div className="mt-8 flex flex-wrap items-end gap-x-6 gap-y-4">
+          <div className="mt-6 flex flex-wrap items-end gap-x-6 gap-y-4">
             {MARKEN.map((slug) => {
               const werkbereich = findWerkbereich(slug);
               if (!werkbereich) return null;
@@ -282,23 +282,23 @@ function WegeSection({ block }: { block: PayloadBlock }) {
   return (
     <Band ground="bg-primary-soft">
       {block.introContent ? (
-        <div className="mb-9">
+        <div className="mb-6">
           <PayloadRichText data={block.introContent} className={`${styles.text} ${styles.inline}`} />
         </div>
       ) : null}
-      <div className={`grid gap-6 ${WEGE_COLUMNS[block.columnCount ?? "3"]}`}>
+      <div className={`grid gap-4 ${WEGE_COLUMNS[block.columnCount ?? "3"]}`}>
         {cards.map((card, index) => {
           const href = cardHref(card);
           const label = card.link?.label && card.link.label !== card.title ? card.link.label : "Mehr erfahren";
           return (
-            <article key={String(card.id ?? index)} className="flex min-w-0 flex-col gap-3 bg-card p-7">
+            <article key={String(card.id ?? index)} className="flex min-w-0 flex-col gap-2 bg-card p-5">
               <div className="flex items-start justify-between gap-4">
                 <span className="knglmrt-num pt-1 text-primary">{String(index + 1).padStart(2, "0")}</span>
                 <Doodle>
-                  <VereinHand number={WEGE_HANDS[index % WEGE_HANDS.length]} size={104} title="" />
+                  <VereinHand number={WEGE_HANDS[index % WEGE_HANDS.length]} size={72} title="" />
                 </Doodle>
               </div>
-              <h3 className="font-[family-name:var(--font-display)] text-[length:var(--ui-size-section)] font-black leading-[var(--ui-line-section)] text-balance">
+              <h3 className="font-[family-name:var(--font-display)] text-[length:var(--ui-size-card)] font-black leading-[var(--ui-line-card)] text-balance">
                 {card.title}
               </h3>
               <PayloadRichText data={card.description} className="flex-1 text-pretty" />
@@ -348,7 +348,7 @@ function TextSection({ text, photo }: { text: PayloadBlock; photo?: PayloadBlock
   return (
     <Band>
       {photo ? (
-        <div className="grid items-center gap-x-14 gap-y-6 lg:grid-cols-2">
+        <div className="grid items-center gap-x-10 gap-y-6 lg:grid-cols-2">
           <Photo block={photo} tilt="left" className="mx-auto max-w-[520px]">
             <Doodle className="absolute -bottom-6 -right-2 z-10 -rotate-6">
               <VereinFace number={9} size={110} title="" />
@@ -372,7 +372,7 @@ function KalenderSection({ cta, photo }: { cta?: PayloadBlock; photo?: PayloadBl
   return (
     <Band ground="knglmrt-terrazzo-grob-blau werk-ground-soft">
       {cta ? (
-        <div className="grid items-start gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+        <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
           <div className="flex min-w-0 flex-col pt-2">
             <SectionText data={cta.richText} />
             <Buttons links={cta.links} />
@@ -469,7 +469,7 @@ function Dokumente({ block }: { block: PayloadBlock }) {
 function WissenSection({ blocks }: { blocks: PayloadBlock[] }) {
   return (
     <Band>
-      <div className={`grid items-start gap-14 ${blocks.length > 1 ? "lg:grid-cols-2" : "max-w-[720px]"}`}>
+      <div className={`grid items-start gap-10 ${blocks.length > 1 ? "lg:grid-cols-2" : "max-w-[720px]"}`}>
         {blocks.map((block, index) =>
           block.blockType === "accordion" ? (
             <Fragen key={String(block.id ?? index)} block={block} />
@@ -490,7 +490,7 @@ function KontaktSection({ block }: { block: PayloadBlock }) {
   const map = safeHref(block.mapUrl);
   return (
     <Band ground="knglmrt-terrazzo-kraeftig-pink">
-      <div className="knglmrt-panel relative mx-auto mt-10 grid max-w-[960px] items-center gap-10 px-6 pb-10 pt-12 md:grid-cols-2 md:p-10">
+      <div className="knglmrt-panel relative mx-auto mt-10 grid max-w-[960px] items-center gap-8 px-6 pb-8 pt-12 md:grid-cols-2 md:p-8">
         <div className="flex min-w-0 flex-col">
           {block.heading ? <h2 className={styles.heading}>{block.heading}</h2> : null}
           <SectionText data={block.introContent} lead={false} />
