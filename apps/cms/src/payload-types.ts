@@ -72,6 +72,7 @@ export interface Config {
     media: Media;
     categories: Category;
     users: User;
+    'shop-products': ShopProduct;
     redirects: Redirect;
     forms: Form;
     'form-submissions': FormSubmission;
@@ -89,6 +90,7 @@ export interface Config {
     media: MediaSelect<false> | MediaSelect<true>;
     categories: CategoriesSelect<false> | CategoriesSelect<true>;
     users: UsersSelect<false> | UsersSelect<true>;
+    'shop-products': ShopProductsSelect<false> | ShopProductsSelect<true>;
     redirects: RedirectsSelect<false> | RedirectsSelect<true>;
     forms: FormsSelect<false> | FormsSelect<true>;
     'form-submissions': FormSubmissionsSelect<false> | FormSubmissionsSelect<true>;
@@ -1264,6 +1266,94 @@ export interface AppSlotBlock {
   blockType: 'appSlot';
 }
 /**
+ * Produkte im Shop (Schwibbögen, Merch). „Bald erhältlich“ zeigt statt des Warenkorbs die Warteliste. Wer auf der Warteliste steht, benachrichtigt die Verwaltung unter Shop → Warteliste.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "shop-products".
+ */
+export interface ShopProduct {
+  id: number;
+  title: string;
+  /**
+   * z. B. „Schwibbogen mit Teelichtern“
+   */
+  subtitle?: string | null;
+  /**
+   * Ein, zwei Sätze für Übersicht und Detailkopf.
+   */
+  teaser?: string | null;
+  category: 'schwibboegen' | 'merch';
+  status: 'available' | 'soon' | 'soldout';
+  /**
+   * Leer lassen, solange der Preis noch nicht feststeht („Preis folgt“).
+   */
+  price?: number | null;
+  /**
+   * Wie viele insgesamt verkauft werden können. Leer = unbegrenzt. Die App zieht offene und bezahlte Bestellungen selbst ab.
+   */
+  stock?: number | null;
+  maxPerOrder?: number | null;
+  /**
+   * Auf diese Kostenstelle bucht Campai den Erlös. Leer: Schwibbögen → Laser, Merch → Basis.
+   */
+  costCenter?: ('50' | '51' | '52' | '53' | '54' | '55' | '56' | '57' | '59' | '61' | '62' | '63' | '64') | null;
+  /**
+   * Das erste Bild ist das Hauptbild, die übrigen bilden die Galerie.
+   */
+  images?: (number | Media)[] | null;
+  /**
+   * Optional. Ist das Produkt verfügbar, wählt man genau eine Variante; auf der Warteliste kann man mehrere ankreuzen.
+   */
+  variants?:
+    | {
+        label: string;
+        image?: (number | null) | Media;
+        id?: string | null;
+      }[]
+    | null;
+  /**
+   * Absätze durch eine Leerzeile trennen.
+   */
+  description?: string | null;
+  specs?:
+    | {
+        label: string;
+        value: string;
+        id?: string | null;
+      }[]
+    | null;
+  /**
+   * Leer lassen für die allgemeinen Shop-Fragen.
+   */
+  faq?:
+    | {
+        question: string;
+        answer: string;
+        id?: string | null;
+      }[]
+    | null;
+  buildIntro?: string | null;
+  buildSteps?:
+    | {
+        title: string;
+        text?: string | null;
+        image?: (number | null) | Media;
+        id?: string | null;
+      }[]
+    | null;
+  buildPdf?: (number | null) | Media;
+  safetyNote?: string | null;
+  slug?: string | null;
+  slugLock?: boolean | null;
+  published?: boolean | null;
+  /**
+   * Kleinere Zahlen stehen weiter vorn.
+   */
+  sortOrder?: number | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "redirects".
  */
@@ -1472,6 +1562,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'shop-products';
+        value: number | ShopProduct;
       } | null)
     | ({
         relationTo: 'redirects';
@@ -2132,6 +2226,61 @@ export interface UsersSelect<T extends boolean = true> {
   resetPasswordRequestedAt?: T;
   loginAttempts?: T;
   lockUntil?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "shop-products_select".
+ */
+export interface ShopProductsSelect<T extends boolean = true> {
+  title?: T;
+  subtitle?: T;
+  teaser?: T;
+  category?: T;
+  status?: T;
+  price?: T;
+  stock?: T;
+  maxPerOrder?: T;
+  costCenter?: T;
+  images?: T;
+  variants?:
+    | T
+    | {
+        label?: T;
+        image?: T;
+        id?: T;
+      };
+  description?: T;
+  specs?:
+    | T
+    | {
+        label?: T;
+        value?: T;
+        id?: T;
+      };
+  faq?:
+    | T
+    | {
+        question?: T;
+        answer?: T;
+        id?: T;
+      };
+  buildIntro?: T;
+  buildSteps?:
+    | T
+    | {
+        title?: T;
+        text?: T;
+        image?: T;
+        id?: T;
+      };
+  buildPdf?: T;
+  safetyNote?: T;
+  slug?: T;
+  slugLock?: T;
+  published?: T;
+  sortOrder?: T;
+  updatedAt?: T;
+  createdAt?: T;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema

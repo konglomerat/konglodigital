@@ -178,7 +178,7 @@ const getPageSlugCandidates = (slug: string) =>
     ]),
   );
 
-const fetchPayloadJson = async <T>(url: URL): Promise<T | null> => {
+export const fetchPayloadJson = async <T>(url: URL): Promise<T | null> => {
   try {
     const response = await fetch(url, {
       headers: { Accept: "application/json" },

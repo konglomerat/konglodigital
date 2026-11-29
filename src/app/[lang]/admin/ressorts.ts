@@ -17,7 +17,8 @@ export type RessortId =
   | "admin"
   | "vhc"
   | "holzwerkstatt"
-  | "oeffentlichkeitsarbeit";
+  | "oeffentlichkeitsarbeit"
+  | "shop";
 
 type AccessCheck = (access: UserAccess | null) => boolean;
 
@@ -104,6 +105,19 @@ const OEFFENTLICHKEITSARBEIT_CHILDREN: RessortChild[] = [
   },
 ];
 
+const SHOP_CHILDREN: RessortChild[] = [
+  {
+    href: "/admin/shop/bestellungen",
+    label: "Bestellungen",
+    canOpen: (access) => can(access, "shop.manage"),
+  },
+  {
+    href: "/admin/shop/warteliste",
+    label: "Warteliste",
+    canOpen: (access) => can(access, "shop.manage"),
+  },
+];
+
 export const RESSORTS: Ressort[] = [
   {
     id: "buchhaltung",
@@ -155,6 +169,14 @@ export const RESSORTS: Ressort[] = [
     ],
     canOpen: canOpenAnyChild(OEFFENTLICHKEITSARBEIT_CHILDREN),
     children: OEFFENTLICHKEITSARBEIT_CHILDREN,
+  },
+  {
+    id: "shop",
+    href: "/admin/shop",
+    label: "Shop",
+    match: ["/admin/shop"],
+    canOpen: canOpenAnyChild(SHOP_CHILDREN),
+    children: SHOP_CHILDREN,
   },
 ];
 

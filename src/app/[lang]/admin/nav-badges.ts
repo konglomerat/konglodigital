@@ -7,6 +7,7 @@ import { cache } from "react";
 import { can } from "@/lib/access/access";
 import { EHRENAMTSBONUS_TABLE } from "@/lib/ehrenamtsbonus";
 import { countOpenApplications } from "@/lib/membership-applications/store";
+import { countOpenShopOrders } from "@/lib/shop/store";
 import { getServerAccess } from "@/lib/server-session";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
@@ -26,12 +27,15 @@ const countOpenEhrenamtsbonus = async () => {
  */
 export const loadNavBadges = cache(async (): Promise<Record<string, number>> => {
   const access = await getServerAccess();
-  const [openApplications, openEhrenamtsbonus] = await Promise.all([
+  const [openApplications, openEhrenamtsbonus, openShopOrders] = await Promise.all([
     can(access, "members.onboarding") ? countOpenApplications().catch(() => null) : null,
     can(access, "ehrenamtsbonus.manage") ? countOpenEhrenamtsbonus().catch(() => null) : null,
+    // Bezahlt, aber noch nicht abholbereit: da muss jemand packen.
+    can(access, "shop.manage") ? countOpenShopOrders().catch(() => null) : null,
   ]);
   return {
     ...(openApplications ? { "/admin/vorstand/antraege": openApplications } : {}),
     ...(openEhrenamtsbonus ? { "/admin/vorstand/ehrenamtsbonus": openEhrenamtsbonus } : {}),
+    ...(openShopOrders ? { "/admin/shop/bestellungen": openShopOrders } : {}),
   };
 });

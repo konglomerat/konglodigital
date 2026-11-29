@@ -15,6 +15,7 @@ export const DEFAULT_HEADER_LINKS: SiteNavItem[] = [
   { href: "/rosenwerk/karte", label: "Geländekarte" },
   { href: "/werkbereiche", label: "Werkbereiche" },
   { href: "/showcase", label: "Beiträge" },
+  { href: "/shop", label: "Shop" },
   { href: "/workshops", label: "Workshops" },
 ];
 

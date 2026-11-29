@@ -1,0 +1,75 @@
+// Beispielprodukte für die lokale Entwicklung (SHOP_USE_FIXTURES=true),
+// solange die Collection shop-products im Produktiv-CMS noch fehlt. Die Texte
+// stammen aus dem Claude-Design „Shop.dc.html“.
+
+export const SHOP_FIXTURE_PRODUCTS = [
+  {
+    id: "fixture-teelicht",
+    title: "Refugees Welcome",
+    slug: "refugees-welcome",
+    subtitle: "Schwibbogen mit Teelichtern",
+    teaser: "Gelasertes Holz, zum Zusammenstecken, mit Platz für vier Teelichter.",
+    category: "schwibboegen",
+    status: "available",
+    price: 25,
+    stock: 30,
+    maxPerOrder: 10,
+    images: [],
+    variants: [],
+    description:
+      "Ein Schwibbogen mit dem Schriftzug „Refugees Welcome“, gelasert in unserer Laserwerkstatt. Er kommt als Stecksatz und steht nach ein paar Minuten.\n\nVier Teelichthalter sind eingelassen. Von jedem Bogen geht ein Teil des Erlöses an den Verein.",
+    specs: [
+      { label: "Material", value: "Holz, gelasert" },
+      { label: "Licht", value: "4 Teelichter (nicht enthalten)" },
+      { label: "Maße (B × H × T)", value: "ca. 40 × 25 × 8 cm" },
+      { label: "Aufbau", value: "Stecksatz, ohne Kleber und Werkzeug" },
+      { label: "Lieferung", value: "nur Abholung in Dresden" },
+    ],
+    faq: [],
+    buildIntro: "Vier Schritte, etwa fünf Minuten, kein Werkzeug.",
+    buildSteps: [
+      { title: "Teile auslösen", text: "Die Teile vorsichtig aus der Platte drücken. Kleine Stege mit dem Daumennagel lösen." },
+      { title: "Fuß stecken", text: "Die beiden Fußteile über Kreuz ineinander schieben." },
+      { title: "Bogen einsetzen", text: "Den Bogen von oben in die Schlitze im Fuß drücken, bis er gerade steht." },
+      { title: "Teelichter rein", text: "Vier Teelichter in die Halter setzen. Fertig." },
+    ],
+    buildPdf: null,
+    safetyNote:
+      "Holz brennt. Teelichter nie unbeaufsichtigt lassen, nur in Alu-Hüllen verwenden und Abstand zu Vorhängen halten.",
+    published: true,
+  },
+  {
+    id: "fixture-led",
+    title: "Schwibbogen LED",
+    slug: "schwibbogen-led",
+    subtitle: "Mit LED-Licht, in drei Motiven",
+    teaser: "Drei Motive zur Auswahl, beleuchtet mit LED.",
+    category: "schwibboegen",
+    status: "soon",
+    price: null,
+    stock: null,
+    maxPerOrder: 10,
+    images: [],
+    variants: [{ label: "Motiv 1" }, { label: "Motiv 2" }, { label: "Motiv 3" }],
+    description:
+      "Unser Schwibbogen mit eingebauter LED-Beleuchtung, gelasert in der Laserwerkstatt. Es gibt ihn in drei Motiven.\n\nOhne offene Flamme, also auch für Kinderzimmer und Fensterbänke neben Vorhängen.",
+    specs: [
+      { label: "Material", value: "Holz, gelasert" },
+      { label: "Licht", value: "LED, warmweiß" },
+      { label: "Stromversorgung", value: "folgt" },
+      { label: "Maße (B × H × T)", value: "folgt" },
+      { label: "Motive", value: "Motiv 1, Motiv 2, Motiv 3" },
+    ],
+    faq: [],
+    buildIntro: "Vier Schritte, etwa zehn Minuten.",
+    buildSteps: [
+      { title: "Teile auslegen", text: "Bogen, Fuß und LED-Leiste nebeneinander hinlegen und prüfen, ob alles da ist." },
+      { title: "Fuß stecken", text: "Die beiden Fußteile über Kreuz ineinander schieben." },
+      { title: "Bogen einsetzen", text: "Den Bogen von oben in die Schlitze im Fuß drücken, bis er gerade steht." },
+      { title: "LED anschließen", text: "LED-Leiste hinten einlegen, Kabel durch die Aussparung führen, einschalten." },
+    ],
+    buildPdf: null,
+    safetyNote: "LED-Leiste nicht kürzen und nur mit dem mitgelieferten Anschluss betreiben.",
+    published: true,
+  },
+];

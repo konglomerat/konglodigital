@@ -39,6 +39,8 @@ export const PERMISSIONS = [
   "showcase.private",
   /** Per OAuth im Payload-Backend (backend.konglomerat.org) anmelden. */
   "backend.login",
+  /** Shop: Bestellungen bearbeiten und die Warteliste benachrichtigen. */
+  "shop.manage",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -102,6 +104,13 @@ export const ROLE_CONFIG = {
     description: "Alle Showcase-Einträge bearbeiten.",
     scoping: "global",
     permissions: ["showcase.edit"],
+  },
+  shop: {
+    label: "Shop",
+    description:
+      "Shop-Bestellungen bearbeiten (Zahlung, Abholung) und die Warteliste benachrichtigen. Produkte pflegt das CMS.",
+    scoping: "global",
+    permissions: ["shop.manage"],
   },
   backend: {
     label: "Backend",

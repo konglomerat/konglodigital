@@ -42,7 +42,14 @@ describe("Verwaltungsmenü", () => {
       "vhc",
       "holzwerkstatt",
       "oeffentlichkeitsarbeit",
+      "shop",
     ]);
+  });
+
+  it("zeigt der Shop-Rolle nur den Shop", () => {
+    const access = accessWith(["shop", null]);
+    expect(visibleIds(access)).toEqual(["shop"]);
+    expect(visibleChildren(access, "shop")).toEqual(["Bestellungen", "Warteliste"]);
   });
 
   it("zeigt tools im VHC nur das VHC", () => {

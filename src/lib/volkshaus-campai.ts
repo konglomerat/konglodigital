@@ -1,7 +1,12 @@
 import { getVolkshausInvoiceDetails } from "./volkshaus-admin-edit";
 import "server-only";
 
-import { buildDebtorPayload } from "@/lib/campai-debtors";
+import {
+  CampaiSalesConfigurationError,
+  createSalesDebtor,
+  findDebtorByEmailAndName,
+  resolveTaxCode19 as resolveSharedTaxCode19,
+} from "@/lib/campai-sales";
 import { mergeCampaiTags } from "@/lib/campai-booking-tags";
 import {
   loadCampaiConfig,
@@ -56,7 +61,7 @@ const assertCampaiConfig = () => {
   };
 };
 
-const getExactDebtorByEmail = async ({
+const getExactDebtorByEmail = ({
   booking,
   apiKey,
   baseUrl,
@@ -64,146 +69,51 @@ const getExactDebtorByEmail = async ({
   booking: VolkshausBooking;
   apiKey: string;
   baseUrl: string;
-}) => {
-  const response = await fetch(`${baseUrl}/finance/accounts/debtors/list`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-API-Key": apiKey,
-    },
-    body: JSON.stringify({ searchTerm: booking.email, limit: 20 }),
-    cache: "no-store",
-  });
-
-  if (!response.ok) {
-    return null;
-  }
-
-  const payload = (await response.json().catch(() => null)) as {
-    debtors?: Array<{
-      account?: number;
-      email?: string;
-      name?: string;
-    }>;
-  } | null;
-
-  return (
-    payload?.debtors?.find(
-      (debtor) =>
-        typeof debtor.account === "number" &&
-        debtor.email?.trim().toLowerCase() === booking.email.toLowerCase() &&
-        debtor.name?.trim() === (booking.organization || booking.customerName),
-    )?.account ?? null
-  );
-};
-
-const createDebtor = async ({
-  booking,
-  apiKey,
-  baseUrl,
-}: {
-  booking: VolkshausBooking;
-  apiKey: string;
-  baseUrl: string;
-}) => {
-  const parsed = buildDebtorPayload({
-    name: booking.organization || booking.customerName,
-    type: booking.organization ? "business" : "person",
+}) =>
+  findDebtorByEmailAndName({
+    apiKey,
+    baseUrl,
     email: booking.email,
-    receiptSendMethod: "email",
-    paymentMethodType: "sepaCreditTransfer",
-    address: {
-      country: "DE",
-      zip: booking.billingZip,
-      city: booking.billingCity,
-      addressLine: booking.billingAddressLine,
-      details1: booking.organization ? booking.customerName : undefined,
-    },
+    name: booking.organization || booking.customerName,
   });
 
-  if (!parsed.ok) {
-    throw new Error(parsed.error);
-  }
-
-  const response = await fetch(`${baseUrl}/finance/accounts/debtors`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-API-Key": apiKey,
-    },
-    body: JSON.stringify(parsed.payload),
-  });
-
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(
-      body ||
-        `Campai-Debitor konnte nicht erstellt werden (HTTP ${response.status}).`,
-    );
-  }
-
-  const payload = (await response.json().catch(() => null)) as {
-    account?: number;
-  } | null;
-  if (!payload?.account) {
-    throw new Error(
-      "Campai hat für den neuen Debitor kein Konto zurückgegeben.",
-    );
-  }
-  return payload.account;
-};
-
-const resolveTaxCode19 = async ({
+const createDebtor = ({
+  booking,
   apiKey,
-  organizationId,
+  baseUrl,
 }: {
+  booking: VolkshausBooking;
+  apiKey: string;
+  baseUrl: string;
+}) =>
+  createSalesDebtor({
+    apiKey,
+    baseUrl,
+    debtor: {
+      name: booking.organization || booking.customerName,
+      type: booking.organization ? "business" : "person",
+      email: booking.email,
+      address: {
+        zip: booking.billingZip,
+        city: booking.billingCity,
+        addressLine: booking.billingAddressLine,
+        details1: booking.organization ? booking.customerName : undefined,
+      },
+    },
+  });
+
+const resolveTaxCode19 = async (params: {
   apiKey: string;
   organizationId: string;
 }) => {
-  const configured = process.env.CAMPAI_TAX_CODE_19?.trim();
-  if (configured) {
-    return configured;
+  try {
+    return await resolveSharedTaxCode19(params);
+  } catch (error) {
+    if (error instanceof CampaiSalesConfigurationError) {
+      throw new VolkshausCampaiConfigurationError(error.message);
+    }
+    throw error;
   }
-
-  const response = await fetch(
-    `https://cloud.campai.com/api/${organizationId}/finance/accounting/accountingPlan`,
-    {
-      headers: {
-        "Content-Type": "application/json",
-        "X-API-Key": apiKey,
-      },
-      cache: "no-store",
-    },
-  );
-  if (!response.ok) {
-    throw new VolkshausCampaiConfigurationError(
-      "Der Campai-Steuercode für 19 % Umsatzsteuer konnte nicht ermittelt werden.",
-    );
-  }
-
-  const payload = (await response.json().catch(() => null)) as {
-    taxes?: Array<{
-      type?: string;
-      code?: string;
-      rate?: number;
-      builtIn?: boolean;
-    }>;
-  } | null;
-  const matching = (payload?.taxes ?? []).filter(
-    (tax) =>
-      tax.type === "vat" &&
-      tax.rate === 19 &&
-      typeof tax.code === "string" &&
-      tax.code.trim(),
-  );
-  const selected =
-    matching.find((tax) => tax.builtIn === true) ?? matching[0] ?? null;
-  if (!selected?.code) {
-    throw new VolkshausCampaiConfigurationError(
-      "In Campai wurde kein Steuercode für 19 % Umsatzsteuer gefunden.",
-    );
-  }
-  return selected.code.trim();
 };
 
 const dateAfterDays = (days: number) => {
