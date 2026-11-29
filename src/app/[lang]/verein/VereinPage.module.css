@@ -1,12 +1,62 @@
-/* Keep the people in the opening photo visible, including in editor preview. */
-.photoIntro :global(article > div:last-child > section:first-child figure > img) {
-  aspect-ratio: 13 / 5;
-  object-fit: cover;
-  object-position: center 85%;
+/* Typo der Vereinsseite für CMS-Rich-Text (siehe VereinBlocks.tsx).
+   Alle Größen aus der Skala in knglmrt-theme.css — der Entwurf notiert
+   kleinere Rohwerte, die gelten hier nicht. */
+
+/* Sektionstitel: Fengardo, schmal 28px, ab md 39px. */
+.heading,
+.text :global(h2) {
+  margin: 0 0 16px;
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: var(--ui-size-section);
+  line-height: var(--ui-line-section);
+  color: var(--foreground);
+  text-wrap: balance;
 }
 
-@media (max-width: 640px) {
-  .photoIntro :global(article > div:last-child > section:first-child figure > img) {
-    aspect-ratio: 4 / 3;
+@media (min-width: 768px) {
+  .heading,
+  .text :global(h2) {
+    font-size: var(--ui-size-title);
+    line-height: var(--ui-line-title);
   }
+}
+
+/* Im weißen Blatt neben dem Text bleibt der Titel eine Stufe kleiner. */
+.small :global(h2) {
+  font-size: var(--ui-size-section);
+  line-height: var(--ui-line-section);
+  margin-bottom: 8px;
+}
+
+.text :global(p) {
+  max-width: 62ch;
+  margin: 0 0 14px;
+  text-wrap: pretty;
+}
+
+.text :global(p:last-child) {
+  margin-bottom: 0;
+}
+
+/* Lead: der erste Absatz nach dem Titel, Kartentitel-Größe. */
+.lead :global(p:first-child),
+.lead :global(h2 + p) {
+  margin-bottom: 16px;
+  font-weight: 500;
+  font-size: var(--ui-size-card);
+  line-height: var(--ui-line-card);
+}
+
+/* Titel und Unterzeile auf einer Linie (Karten-Raster „Dein Platz“). */
+.inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 20px;
+}
+
+.inline :global(h2),
+.inline :global(p) {
+  margin: 0;
 }

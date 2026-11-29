@@ -2,6 +2,7 @@
 // Eines der gezeichneten Gesichter — die "vielen Gesichter" des Vereins.
 // Die Höhe führt, die Breite folgt dem Seitenverhältnis der viewBox.
 import { DOODLE_FIGURES } from "./doodle-figures";
+import type { Doodle } from "./doodle-lines";
 
 type FaceProps = {
   number?: number;
@@ -10,6 +11,8 @@ type FaceProps = {
   flip?: boolean;
   title?: string;
   className?: string;
+  /** Figur außerhalb von DOODLE_FIGURES, z. B. aus doodle-figures-extra (nur Server). */
+  doodle?: Doodle;
 };
 
 export default function Face({
@@ -19,8 +22,9 @@ export default function Face({
   flip = false,
   title = "Gesicht",
   className,
+  doodle: doodleProp,
 }: FaceProps) {
-  const doodle = DOODLE_FIGURES[`Faces${String(number).padStart(2, "0")}`];
+  const doodle = doodleProp ?? DOODLE_FIGURES[`Faces${String(number).padStart(2, "0")}`];
   if (!doodle) return null;
 
   const [, , viewWidth, viewHeight] = doodle.viewBox.split(" ").map(Number);

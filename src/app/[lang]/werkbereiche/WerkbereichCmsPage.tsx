@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { faArrowLeft } from "@fortawesome/free-solid-svg-icons";
 
 import {
   loadPayloadWerkbereichPage,
@@ -9,10 +8,12 @@ import {
 import { werkbereichDefaultBlocks } from "@/lib/werkbereich-content";
 import { getServerSession } from "@/lib/server-session";
 
-import PageTitle from "../components/PageTitle";
-import PayloadBlocks, { PayloadHero } from "./PayloadBlocks";
+import { findVereinsprojekt, findWerkbereichTone } from "@/lib/werkbereiche";
+import type { PayloadBlock } from "@/lib/payload-cms";
+
+import PayloadBlocks from "./PayloadBlocks";
+import WerkbereichHero from "./WerkbereichHero";
 import WerkbereichSideNav from "./WerkbereichSideNav";
-import WerkbereichSidebar from "./WerkbereichSidebar";
 import PageEditor from "../components/page-editor/PageEditor";
 
 export const getWerkbereichCmsMetadata = async ({
@@ -50,37 +51,61 @@ export default async function WerkbereichCmsPage({
   const printing = slug === "3d-druck";
   const user = printing ? (await getServerSession()).user : null;
   const blocks = page ? page.layout : werkbereichDefaultBlocks(slug);
+  const tone = findWerkbereichTone(slug);
+  const isProjekt = Boolean(findVereinsprojekt(slug));
+  const heroMedia = page?.hero?.media;
+  const heroMediaId =
+    heroMedia && typeof heroMedia === "object" ? heroMedia.id : heroMedia;
+  const sidebarBlocks: PayloadBlock[] = page?.sidebarLayout?.length
+    ? page.sidebarLayout
+    : [{ blockType: "appSlot", blockName: "Nächste Termine", slot: "calendarUpcoming" }];
 
   return (
     <PageEditor key={page?.id ?? slug} pageId={page?.id}>
-      <div className="grid items-start gap-8 md:grid-cols-[212px_minmax(0,1fr)] md:gap-x-12 xl:gap-x-16">
-        <WerkbereichSideNav />
-        <article className="min-w-0">
-          <PageTitle
-            backLink={{
-              href: "/werkbereiche",
-              label: "Zur Übersicht",
-              icon: faArrowLeft,
-            }}
+      {/* Die Seite läuft bis an Kopf, Fuß und rechten Fensterrand (auch über
+          den max-w-Rahmen von <main> hinaus); links bleibt die Bereichsnavigation. */}
+      <div
+        className={`werk-tone-${tone} werk-page -mx-3 -my-4 grid grid-cols-1 items-start md:-my-10 md:ml-0 md:grid-cols-[212px_minmax(0,1fr)]`}
+      >
+        <WerkbereichSideNav className="pt-8" />
+        <article className="min-w-0 md:min-h-full md:border-l md:border-foreground">
+          <WerkbereichHero
             title={page?.title || fallbackTitle}
-            subTitle={page?.meta?.description || fallbackDescription}
-          />
-          <div className="grid items-start gap-10 xl:grid-cols-[minmax(0,1fr)_280px] xl:gap-x-16 2xl:grid-cols-[minmax(0,1fr)_320px] 2xl:gap-x-20">
-            <div className="min-w-0">
-              {printing && user ? (
-                <PayloadBlocks blocks={blocks} blockGroup="self-service" />
-              ) : null}
-              <PayloadHero hero={page?.hero} />
+            lead={page?.meta?.description || fallbackDescription}
+            leadRichText={page?.hero?.richText}
+            links={page?.hero?.links}
+            media={heroMedia}
+            tone={tone}
+            back={
+              isProjekt
+                ? { href: "/werkbereiche#projekte-heading", label: "Projekte" }
+                : { href: "/werkbereiche", label: "Werkbereiche" }
+            }
+            facts={
               <PayloadBlocks
-                blocks={blocks}
-                blockGroup={printing ? "content" : undefined}
+                blocks={sidebarBlocks}
+                werkbereich={slug}
+                area="sidebarLayout"
+                variant="facts"
               />
-            </div>
-            <WerkbereichSidebar
-              blocks={page?.sidebarLayout}
-              werkbereich={slug}
+            }
+          />
+          {printing && user ? (
+            <PayloadBlocks
+              blocks={blocks}
+              blockGroup="self-service"
+              variant="sections"
+              pageTone={tone}
             />
-          </div>
+          ) : null}
+          <PayloadBlocks
+            blocks={blocks}
+            werkbereich={slug}
+            blockGroup={printing ? "content" : undefined}
+            variant="sections"
+            pageTone={tone}
+            heroMediaId={heroMediaId}
+          />
         </article>
       </div>
     </PageEditor>

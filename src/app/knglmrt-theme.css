@@ -807,3 +807,95 @@ html {
   -webkit-mask-size: 100% 100%;
   mask-size: 100% 100%;
 }
+
+/* ------------------------------------------------------------------
+ * Werkbereichs- und Projektseiten (Entwurf „Werkbereichsseiten“, Kopf C).
+ * Ein Ton je Seite setzt drei Variablen; Kopf, Tint-Sektionen und die
+ * Projekte-Fläche lesen nur diese. Die Terrazzo-Gründe sind die DS-Klassen
+ * oben, der Ton wählt nur aus.
+ * ------------------------------------------------------------------ */
+.werk-tone-gelb  { --wb-tint: var(--knglmrt-yellow-30); --wb-fill: var(--knglmrt-yellow-100); }
+.werk-tone-braun { --wb-tint: #f3efef;                  --wb-fill: var(--knglmrt-brown-60); }
+.werk-tone-blau  { --wb-tint: var(--knglmrt-blue-30);   --wb-fill: var(--knglmrt-blue-100); }
+.werk-tone-rosa  { --wb-tint: var(--knglmrt-paper-pink); --wb-fill: var(--knglmrt-pink-60); }
+.dark [class*="werk-tone-"] { --wb-tint: var(--muted); --wb-fill: var(--muted); }
+
+.werk-tint { background-color: var(--wb-tint); }
+/* Terrazzo hinter Inhaltsblöcken: doppelt so groß und blasser als im Kopf.
+   Ein Schleier in der Grundfarbe des Musters dämpft die Steine. */
+.werk-ground-soft {
+  position: relative;
+  isolation: isolate;
+  background-size: 800px 800px;
+}
+.werk-ground-soft::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-color: inherit;
+  opacity: 0.6;
+  pointer-events: none;
+}
+/* Werkbereichsseite bis an den rechten Fensterrand: px-7 von <main> plus der
+   Rand, den max-w-[1600px] auf breiten Fenstern lässt (html clippt x). */
+@media (min-width: 768px) {
+  .werk-page { margin-right: calc(-1.75rem - max(0px, (100vw - 1600px) / 2)); }
+}
+
+/* Die Aufruf-Box: weißes Blatt mit zartrosa Innenkante. */
+.werk-call { box-shadow: inset 0 0 0 3px var(--primary-soft); }
+
+/* Ältere Block-Renderer bringen eigene Trennlinie und Abstände mit; in einer
+ * Sektion übernimmt die Sektion beides. */
+.werk-section-body > section,
+.werk-section-body > div > section {
+  margin: 0;
+  border-top: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+/* Steckbrief-Leiste unter dem Kopf: EditableBlocks legt einen Wrapper um
+ * die Einträge, das Raster gehört deshalb auf dessen Kinder. Die Einträge
+ * teilen sich die ganze Breite zu gleichen Teilen, getrennt durch eine
+ * zarte Linie; schmal stehen sie untereinander. */
+.werk-facts > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.werk-facts > div > * {
+  min-width: 0;
+}
+.werk-facts > div > * + * {
+  border-top: 1px solid var(--border);
+}
+@media (min-width: 768px) {
+  .werk-facts > div {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+  .werk-facts > div > * {
+    padding-inline: 24px;
+  }
+  .werk-facts > div > :first-child { padding-left: 0; }
+  .werk-facts > div > :last-child { padding-right: 0; }
+  .werk-facts > div > * + * {
+    border-top: 0;
+    border-left: 1px solid var(--border);
+  }
+}
+
+/* Projekte-Mosaik: die erste Kachel groß, dann breit, dann zwei kleine. */
+.werk-mosaic {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 150px;
+  grid-auto-flow: dense;
+  gap: 12px;
+}
+.werk-mosaic > :nth-child(4n + 1) { grid-column: span 2; grid-row: span 2; }
+.werk-mosaic > :nth-child(4n + 2) { grid-column: span 2; }
+@media (min-width: 768px) {
+  .werk-mosaic { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 170px; }
+}

@@ -48,9 +48,6 @@ export function createWerkbereichDraft(area: Werkbereich) {
     title: area.name, slug: `werkbereich-${area.slug}`, werkbereich: area.slug,
     _status: "draft" as const, hero: { type: "none" as const },
     meta: { title: area.name, description: area.description },
-    layout: [
-      { blockType: "workshopInfo", blockName: "Steckbrief ergänzen", heading: "Auf einen Blick" },
-      ...werkbereichDefaultBlocks(area.slug),
-    ],
+    layout: werkbereichDefaultBlocks(area.slug),
   };
 }
