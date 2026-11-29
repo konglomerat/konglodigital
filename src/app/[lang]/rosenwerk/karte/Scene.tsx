@@ -30,6 +30,8 @@ import {
 } from "@/lib/rosenwerk/dock-workshops";
 import { createNeighborhoodLayer } from "./NeighborhoodLayer";
 import { walkingRoutes } from "@/lib/rosenwerk/arrival";
+import Button from "@/components/knglmrt/Button";
+import { mapNumbers } from "./numbering";
 import styles from "./map.module.css";
 
 export type SceneState = {
@@ -320,6 +322,7 @@ export default function Scene({ items, state, onSelect }: Props) {
       objects = new THREE.Group();
     scene.add(rooms, objects);
     const pickable: THREE.Object3D[] = [];
+    const numbers = mapNumbers(items);
     const labelLayer = document.createElement("div");
     labelLayer.className = styles.labels;
     element.appendChild(labelLayer);
@@ -345,7 +348,18 @@ export default function Scene({ items, state, onSelect }: Props) {
         el.type = "button";
         el.onclick = () => select.current(id);
       }
-      el.textContent = text;
+      const number =
+        kind === "room" || kind === "site" ? numbers.get(id) : undefined;
+      if (number) {
+        const num = document.createElement("span");
+        num.className = styles.mapLabelNumber;
+        num.textContent = number;
+        num.setAttribute("aria-hidden", "true");
+        const name = document.createElement("span");
+        name.className = styles.mapLabelName;
+        name.textContent = text;
+        el.append(num, name);
+      } else el.textContent = text;
       el.className = styles.mapLabel;
       if (kind === "walk" || kind === "station")
         el.classList.add(styles.walkLabel);
@@ -567,7 +581,8 @@ export default function Scene({ items, state, onSelect }: Props) {
     label("Jagdweg", [13.71562, 51.04704], 0, "jagdweg", "street");
     const compass = document.createElement("div");
     compass.className = styles.compass;
-    compass.textContent = "↑ N";
+    compass.innerHTML = "<b>N</b><i></i>";
+    compass.setAttribute("role", "img");
     compass.setAttribute("aria-label", "Norden");
     element.appendChild(compass);
     const scale = document.createElement("div");
@@ -754,6 +769,7 @@ export default function Scene({ items, state, onSelect }: Props) {
           visible = false;
         if (visible) occupied.push({ x: px, y: py, w });
         l.el.hidden = !visible;
+        l.el.classList.toggle(styles.mapLabelActive, l.id === s.selected);
         if (visible)
           l.el.style.transform = `translate(-50%,-50%) translate(${px}px,${py}px)`;
       }
@@ -1192,24 +1208,24 @@ export default function Scene({ items, state, onSelect }: Props) {
             (state.focus === laserWorkshopId ||
               isDockWorkshop(state.focus)))) && (
           <div className={walking ? styles.walkActive : styles.walkStart}>
-            <button
-              type="button"
+            <Button
+              kind={walking ? "primary" : "emphasis"}
               onClick={() => controller.current?.toggleWalk()}
             >
               {walking ? "Rundgang beenden" : "Rundgang starten"}
-            </button>
+            </Button>
             {walking && (
               <>
                 <span className={styles.walkHelp}>
                   WASD zum Gehen · Ziehen zum Umsehen · E für Türen
                 </span>
                 {door && (
-                  <button
-                    type="button"
+                  <Button
+                    kind="primary"
                     onClick={() => controller.current?.useDoor()}
                   >
                     {door}
-                  </button>
+                  </Button>
                 )}
                 <div className={styles.walkPad}>
                   {(
