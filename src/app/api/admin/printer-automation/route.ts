@@ -76,3 +76,16 @@ export const PUT = (request: NextRequest) => adminAutomationRequest(request, asy
   if (result.error) throw new AutomationError("Einstellungen konnten nicht gespeichert werden. Vorlage und letzte Startfreigabe prüfen.", 409);
   return NextResponse.json({ ok: true, templateId: resolvedId });
 });
+
+export const PATCH = (request: NextRequest) => adminAutomationRequest(request, async () => {
+  const { printerId, revision, paused } = JSON.parse((await readLimitedBody(request.body, 1024)).toString());
+  if (typeof printerId !== "string" || !Number.isSafeInteger(revision) || revision < 1 || typeof paused !== "boolean") {
+    throw new AutomationError("Ungültige Seriensteuerung.");
+  }
+  const { data, error } = await createSupabaseAdminClient().rpc("set_printer_series_paused", {
+    p_printer: printerId, p_revision: revision, p_paused: paused,
+  });
+  if (error) throw error;
+  if (!data) throw new AutomationError("Die Serie hat sich geändert. Bitte den aktuellen Stand prüfen.", 409);
+  return NextResponse.json({ ok: true });
+});

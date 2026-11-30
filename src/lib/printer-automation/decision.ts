@@ -13,7 +13,7 @@ export function isFreshPrinterState(printer: BambuPrinter | undefined, now: numb
 }
 
 export function isFreshIdle(printer: BambuPrinter | undefined, now: number) {
-  return isFreshPrinterState(printer, now) && printer?.status === "idle";
+  return isFreshPrinterState(printer, now) && printer?.status === "idle" && !printer.nativeDetection?.findings.length;
 }
 
 export function observeIdle(automation: Automation, printer: BambuPrinter | undefined, now: number) {

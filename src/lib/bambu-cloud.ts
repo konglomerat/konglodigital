@@ -6,6 +6,7 @@ import mqtt from "mqtt";
 import { unstable_cache } from "next/cache";
 
 import { type BambuPrinter, type PrinterStatus } from "@/lib/bambu";
+import { readNativeDetection, usesNativeDetection } from "@/lib/printer-automation/native-detection";
 import { mergePrinterReport, parseMaterialInventory } from "@/lib/printer-automation/material";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
@@ -1362,6 +1363,7 @@ export const fetchPrintersFromCloud = async ({ includeJobImages = false } = {}):
       statusObservedAt: new Date(statusObservedAt).toISOString(),
       statusStale: Boolean(pushStatus && !freshPushStatus),
       liveStateConfirmed: Boolean(freshPushStatus?.gcode_state),
+      nativeDetection: usesNativeDetection(device.model) ? readNativeDetection(freshPushStatus) : undefined,
       materialInventory: parseMaterialInventory(pushStatus, device.model, new Date(statusObservedAt).toISOString(), Boolean(freshPushStatus?.gcode_state)),
       updatedAt: new Date(now).toISOString(),
     } satisfies BambuPrinter;

@@ -29,6 +29,7 @@ test('database enforces private storage, exclusive leases and exactly one durabl
       create policy broad_existing_policy on storage.objects for all to authenticated using (true) with check (true);`);
     sql(readFileSync(new URL('../supabase/migrations/20261024150000_printer_automation.sql', import.meta.url), 'utf8'));
     sql(readFileSync(new URL('../supabase/migrations/20261024190000_printer_material.sql', import.meta.url), 'utf8'));
+    sql(readFileSync(new URL('../supabase/migrations/20261130193000_printer_series_pause.sql', import.meta.url), 'utf8'));
     const user = '11111111-1111-1111-1111-111111111111';
     const template = '22222222-2222-2222-2222-222222222222';
     const tokenA = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
@@ -46,6 +47,14 @@ test('database enforces private storage, exclusive leases and exactly one durabl
     configure('armed');
     assert.equal(sql("select material_requirement->>'type' from public.printer_automations"), 'PETG');
     assert.throws(() => sql("update public.printer_automations set material_requirement='{}'"));
+    const pause = (paused, revision = 1) => sql(`select public.set_printer_series_paused('printer',${revision},${paused})`);
+    sql(`select public.claim_printer_automation('printer','${tokenA}')`);
+    assert.equal(pause(true), 't');
+    assert.equal(sql(`select public.reserve_printer_automation_run('printer','${tokenA}',1,'${runA}')`), 'f');
+    assert.equal(sql(`select public.claim_printer_automation('printer','${tokenB}')->>'printer_id'`), '');
+    assert.equal(pause(false, 99), 'f');
+    assert.equal(pause(false), 't');
+    assert.equal(sql('select remaining_runs from public.printer_automations'), '2');
     const results = await Promise.all([tokenA, tokenB].map(token => promisify(execFile)(pg('psql'), [...args, '-c', `select public.claim_printer_automation('printer','${token}')->>'printer_id'`])));
     assert.equal(results.filter(r => r.stdout.trim() === 'printer').length, 1);
     const token = sql("select lease_token from public.printer_automations where printer_id='printer'");
@@ -54,8 +63,13 @@ test('database enforces private storage, exclusive leases and exactly one durabl
     assert.equal(reserve(), 't'); assert.equal(reserve(), 'f');
     assert.equal(sql('select count(*) from public.printer_automation_runs'), '1');
     assert.equal(sql('select remaining_runs from public.printer_automations'), '1');
+    assert.equal(pause(true), 't');
+    assert.equal(sql('select lease_token from public.printer_automations'), token);
+    sql('update public.printer_automations set lease_token=null, lease_until=null');
+    assert.equal(sql(`select public.claim_printer_automation('printer','${tokenA}')->>'phase'`), 'awaiting_start');
     assert.throws(() => configure('armed'));
     configure('off'); configure('armed', true);
+    assert.equal(sql('select series_paused from public.printer_automations'), 'f');
     assert.equal(reserve(), 'f', 'configuration revision invalidates old worker');
     sql(`select public.claim_printer_automation('printer','${tokenA}')`);
     const nextRevision = sql('select revision from public.printer_automations');

@@ -24,6 +24,7 @@ function compile(file, mocks = {}, globals = {}, extraSource = '') {
 const materials = compile('src/lib/printer-automation/material.ts');
 const types = compile('src/lib/printer-automation/types.ts');
 const decisions = compile('src/lib/printer-automation/decision.ts', { './types': types });
+const native = compile('src/lib/printer-automation/native-detection.ts', { './decision': decisions });
 const now = Date.parse('2026-10-24T12:00:00Z');
 const iso = ms => new Date(ms).toISOString();
 const printer = { id: 'p1', status: 'idle', statusSource: 'live', statusObservedAt: iso(now), statusStale: false, liveStateConfirmed: true };
@@ -40,6 +41,7 @@ test('MQTT waits for subscription acknowledgement and rejects retained or incomp
   client.publish = (topic, payload) => published.push({ topic, payload });
   client.end = () => { ended = true; };
   const cloud = compile('src/lib/bambu-cloud.ts', {
+    '@/lib/printer-automation/native-detection': native,
     'node:crypto': { randomUUID }, 'node:fs/promises': {}, 'node:path': {},
     mqtt: { default: { connect: () => client } },
     '@/lib/printer-automation/material': materials, 'next/cache': { unstable_cache: fn => fn }, '@/lib/supabase/admin': {},
@@ -220,6 +222,7 @@ test('history is filtered per printer and a task from another printer cannot be 
   let payload = { hits: [{ id: 123, deviceId: 'p1', title: 'Own', cover: 'https://example.test/plate.png', plateIndex: 3, amsMapping: [1, -1] }, { id: 456, deviceId: 'p2', title: 'Other' }], total: 22 };
   let requested;
   const cloud = compile('src/lib/bambu-cloud.ts', {
+    '@/lib/printer-automation/native-detection': native,
     'node:crypto': { randomUUID }, 'node:fs/promises': {}, 'node:path': {}, mqtt: {},
     '@/lib/printer-automation/material': materials, 'next/cache': { unstable_cache: fn => fn }, '@/lib/supabase/admin': {},
   }, { process: { env: {} }, fetch: async url => { requested = url; return { ok: true, text: async () => JSON.stringify(payload) }; } },
@@ -241,6 +244,7 @@ test('current previews follow the reported task and printer even when the cloud 
   const old = { task_id: '122', task_name: 'Part', thumbnail: 'https://example.test/old.png' };
   let task = { id: 123, deviceId: 'p1', cover: 'https://example.test/current.png' };
   const cloud = compile('src/lib/bambu-cloud.ts', {
+    '@/lib/printer-automation/native-detection': native,
     'node:crypto': { randomUUID }, 'node:fs/promises': {}, 'node:path': {}, mqtt: {},
     '@/lib/printer-automation/material': materials, 'next/cache': { unstable_cache: fn => fn }, '@/lib/supabase/admin': {},
   }, { process: { env: {} }, fetch: async () => Response.json(task) },
@@ -361,6 +365,7 @@ test('history archive lookup binds profile and device, ignores absent G-code and
   const profile = { model_id: 'model', profile_id: '456', url: '', context: { plates: [{ index: 2, gcode: { url: '' } }] } };
   const downloads = [];
   const cloud = compile('src/lib/bambu-cloud.ts', {
+    '@/lib/printer-automation/native-detection': native,
     'node:crypto': { randomUUID }, 'node:fs/promises': {}, 'node:path': {}, mqtt: {},
     '@/lib/printer-automation/material': materials, 'next/cache': { unstable_cache: fn => fn }, '@/lib/supabase/admin': {},
   }, { process: { env: {} }, fetch: async (url, init) => {
@@ -644,6 +649,7 @@ test('camera monitor checks only live prints and retries the matching Telegram p
     PRINTER_TELEGRAM_BOT_TOKEN: 'test', PRINTER_TELEGRAM_CHAT_ID: '-1001234', PRINTER_TELEGRAM_THREAD_ID: '42' };
   let jpeg;
   const monitor = compile('src/lib/printer-automation/print-monitor.ts', {
+    './native-detection': native,
     'node:fs/promises': { default: fs }, 'node:path': { default: path }, 'node:crypto': { randomUUID },
     'node:timers/promises': { setTimeout: async ms => { waits.push(ms); onWait(); } },
     '@/lib/bambu-cloud': { fetchPrintersFromCloud: async () => [
@@ -716,6 +722,48 @@ test('camera monitor checks only live prints and retries the matching Telegram p
   active = true;
   model = 'P2S';
   await advance();
-  assert.equal(captures, 17); assert.equal(waits.length, 5);
+  assert.equal(captures, 16); assert.equal(waits.length, 5);
   assert.equal(sent, 4);
+});
+
+test('P2S and H2D forward native warnings even when paused, with a text fallback and no external vision call', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bambu-warnings-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const defect = { attr: 0x0C000300, code: 0x00030008 };
+  let report = { hms: [defect], print_error: 0x0C008042, xcam: { spaghetti_detector: true } };
+  let status = 'paused';
+  let captureCount = 0;
+  let visionCalls = 0;
+  const messages = [];
+  const monitor = compile('src/lib/printer-automation/print-monitor.ts', {
+    './native-detection': native, 'node:fs/promises': { default: fs }, 'node:path': { default: path },
+    'node:crypto': { randomUUID }, 'node:timers/promises': {},
+    '@/lib/bambu-cloud': { fetchPrintersFromCloud: async () => ['P2S', 'H2D'].map(model => ({
+      ...printer, model, name: model, id: model, status, jobId: '4', progress: 10,
+      statusObservedAt: new Date().toISOString(), nativeDetection: native.readNativeDetection(report),
+    })) },
+    '@/lib/openai': { createOpenAIClient() { visionCalls++; throw Error(); } },
+    './bridge': { capturePrinterImage: async id => { captureCount++; if (id === 'H2D') throw Error(); return { jpeg: Buffer.from('new photo') }; } },
+    './decision': decisions, './vision': {},
+  }, { process: { env: { PRINTER_AUTOMATION_DATA_DIR: directory,
+    PRINTER_TELEGRAM_BOT_TOKEN: 'test', PRINTER_TELEGRAM_CHAT_ID: '-1001234', PRINTER_TELEGRAM_THREAD_ID: '42' } },
+    FormData, Blob, fetch: async (url, { body }) => { messages.push([url.split('/').pop(), body.get('caption') || body.get('text')]); return { ok: true, json: async () => ({ ok: true }) }; } });
+  const nextMinute = async () => {
+    const file = path.join(directory, 'druckueberwachung', 'status.json');
+    const state = JSON.parse(await fs.readFile(file, 'utf8'));
+    state.nativeCheckedAt -= 61_000;
+    await fs.writeFile(file, JSON.stringify(state));
+    await monitor.monitorTick();
+  };
+  await monitor.monitorTick();
+  assert.deepEqual(messages.map(x => x[0]).sort(), ['sendMessage', 'sendPhoto']);
+  for (const [, caption] of messages) assert.match(caption, /Spaghetti am Druckteil/);
+  report = {}; await nextMinute();
+  report = { hms: [defect] }; await nextMinute();
+  assert.equal(captureCount, 2);
+  report = { hms: [], print_error: 0, xcam: { spaghetti_detector: false } }; await nextMinute();
+  assert.match((await monitor.monitorSummary()).checks.P2S.result, /am Gerät aus/);
+  status = 'printing'; report = { hms: [defect] }; await nextMinute();
+  assert.equal(messages.length, 4); assert.equal(visionCalls, 0);
+  assert.equal(decisions.isFreshIdle({ ...printer, nativeDetection: native.readNativeDetection(report) }, now), false);
 });

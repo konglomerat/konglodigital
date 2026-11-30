@@ -18,6 +18,7 @@ export function loopPhase(automation: Automation | undefined, available: boolean
   if (!available) return "Nicht abrufbar";
   if (!automation) return "Nicht eingerichtet";
   if (automation.mode === "off") return "Ausgeschaltet";
+  if (automation.series_paused) return "Serie pausiert";
   if (automation.phase === "blocked") return "Prüfung erforderlich";
   if (automation.phase === "awaiting_start") return "Start wird bestätigt";
   if (automation.phase === "printing") return "Druck wird überwacht";

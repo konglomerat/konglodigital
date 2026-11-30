@@ -3,6 +3,8 @@ import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { fetchPrintersFromCloud } from "@/lib/bambu-cloud";
+import type { BambuPrinter } from "@/lib/bambu";
+import { usesNativeDetection } from "./native-detection";
 import { createOpenAIClient } from "@/lib/openai";
 import { capturePrinterImage } from "./bridge";
 import { isFreshPrinterState, normalizePrinterModel } from "./decision";
@@ -12,9 +14,9 @@ const secondLookDelayMs = 15_000;
 const interval = 15 * 60_000;
 const directory = () => path.resolve(process.env.PRINTER_AUTOMATION_DATA_DIR || ".data/printer-automation", "druckueberwachung");
 const statePath = () => path.join(directory(), "status.json");
-type Check = { job: string; progress: number; incident: boolean; checkedAt: string; result: string };
-type State = { startedAt: number; printers: Record<string, Check>; active: number; completedAt?: string };
-type Alert = { jpeg: string; caption: string };
+type Check = { nativeFindings?: string[]; job: string; progress: number; incident: boolean; checkedAt: string; result: string };
+type State = { nativeCheckedAt?: number; startedAt: number; printers: Record<string, Check>; active: number; completedAt?: string };
+type Alert = { jpeg?: string; caption: string };
 
 async function writeJson(file: string, data: unknown) {
   const temp = file + "." + randomUUID();
@@ -78,9 +80,11 @@ async function deliverAlerts() {
     const data = new FormData();
     data.set("chat_id", config.chatId);
     data.set("message_thread_id", String(config.threadId));
-    data.set("caption", alert.caption);
-    data.set("photo", new Blob([new Uint8Array(Buffer.from(alert.jpeg, "base64"))], { type: "image/jpeg" }), "druckfehler.jpg");
-    const response = await fetch(`https://api.telegram.org/bot${config.token}/sendPhoto`, {
+    if (alert.jpeg) {
+      data.set("caption", alert.caption);
+      data.set("photo", new Blob([new Uint8Array(Buffer.from(alert.jpeg, "base64"))], { type: "image/jpeg" }), "druckfehler.jpg");
+    } else data.set("text", alert.caption);
+    const response = await fetch(`https://api.telegram.org/bot${config.token}/${alert.jpeg ? "sendPhoto" : "sendMessage"}`, {
       method: "POST", body: data, redirect: "error", signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok || !(await response.json()).ok) throw new Error("Telegram-Zustellung fehlgeschlagen");
@@ -120,20 +124,51 @@ export async function inspectActivePrint(jpeg: Buffer, model: string) {
   return { state, poorVisibility, reason: value.reason.trim().slice(0, 400) } as const;
 }
 
+async function checkNativePrinter(p: BambuPrinter, state: State, now: number) {
+  const prior = state.printers[p.id];
+  const job = p.jobId || p.jobName || "Druckauftrag";
+  const checkedAt = new Date(now).toISOString();
+  if (!isFreshPrinterState(p, now)) {
+    if (prior) state.printers[p.id] = { ...prior, checkedAt, result: "Keine aktuelle Druckermeldung" };
+    return;
+  }
+  const telemetry = p.nativeDetection;
+  const active = ["printing", "paused", "error"].includes(p.status);
+  const previous = prior?.job === job && p.progress >= prior.progress ? prior.nativeFindings ?? [] : [];
+  const findings = active ? telemetry?.findings ?? [] : [];
+  const newFindings = findings.filter(finding => !previous.includes(finding));
+  if (newFindings.length) {
+    const time = new Date(p.statusObservedAt!).toLocaleString("de-DE", { timeZone: "Europe/Berlin" });
+    const caption = `Bambu-Druckerwarnung · ${p.name}\n${p.jobName || "Druckauftrag"} · ${p.progress} % · ${time}\n${newFindings.join(" · ")}`;
+    const frame = await capturePrinterImage(p.id).catch(() => null);
+    await writeJson(path.join(directory(), `alarm-${now}-${randomUUID()}.json`), {
+      caption: caption.slice(0, 1000), jpeg: frame?.jpeg.toString("base64"),
+    } satisfies Alert);
+  }
+  const retained = !active || telemetry?.reported ? findings : [...new Set([...previous, ...findings])];
+  state.printers[p.id] = { job, checkedAt, progress: p.progress, nativeFindings: retained, incident: retained.length > 0,
+    result: findings.length ? findings.join(" · ") : telemetry?.enabled === false ? "Spaghetti-Erkennung am Gerät aus"
+      : !telemetry?.reported ? "Diagnosedaten nicht verfügbar" : "Keine aktive KI-Warnung gemeldet" };
+}
+
 async function tick() {
   await fs.mkdir(directory(), { recursive: true, mode: 0o700 });
   const state = await monitorState();
-  if (Date.now() - state.startedAt >= interval) {
+  const cameraDue = Date.now() - state.startedAt >= interval;
+  if (cameraDue || Date.now() - (state.nativeCheckedAt ?? 0) >= 60_000) {
     const printers = await fetchPrintersFromCloud();
     const now = Date.now();
     const active = printers.filter(p => isFreshPrinterState(p, now) && p.status === "printing");
-    state.startedAt = now;
+    if (cameraDue) state.startedAt = now;
+    state.nativeCheckedAt = now;
     state.active = active.length;
     for (const p of printers) {
       if (isFreshPrinterState(p, now) && p.status === "idle" && state.printers[p.id]) state.printers[p.id].incident = false;
     }
     await writeJson(statePath(), state);
-    const queue = [...active];
+    const nativePrinters = printers.filter(p => usesNativeDetection(p.model));
+    await Promise.all(nativePrinters.map(p => checkNativePrinter(p, state, now)));
+    const queue = cameraDue ? active.filter(p => !usesNativeDetection(p.model)) : [];
     async function checkNext() {
       for (let p = queue.shift(); p; p = queue.shift()) {
         if (!isFreshPrinterState(p, Date.now())) {

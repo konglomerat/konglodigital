@@ -53,6 +53,7 @@ export type Automation = {
   template_id: string | null;
   mode: "off" | "observe" | "armed";
   phase: "watching" | "awaiting_start" | "printing" | "blocked";
+  series_paused?: boolean;
   remaining_runs: number;
   authorized_by: string | null;
   revision: number;

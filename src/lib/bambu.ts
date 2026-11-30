@@ -9,6 +9,7 @@ export type PrinterStatus =
 export type PrinterStatusSource = "live" | "cloud" | "unavailable";
 
 export interface BambuPrinter {
+  nativeDetection?: ReturnType<typeof import("./printer-automation/native-detection").readNativeDetection>;
   materialInventory?: import("./printer-automation/material").MaterialInventory;
   id: string;
   name: string;
