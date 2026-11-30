@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fetchPrinterMetadataCached, fetchPrintersFromCloud, fetchPrinterHistory } from "@/lib/bambu-cloud";
@@ -7,7 +8,7 @@ import { validWorkerSecret, AutomationError } from "@/lib/printer-automation/aut
 import { isFreshIdle, normalizePrinterModel } from "@/lib/printer-automation/decision";
 import { notifyPrinterEmptied } from "@/lib/printer-automation/print-monitor";
 import { preparedDirectory, readPreparedTemplates } from "@/lib/printer-automation/prepared-templates";
-import { storedBytes, storedTemplate } from "@/lib/printer-automation/template-choice";
+import { storedBytes, storedTemplate, storedPreview } from "@/lib/printer-automation/template-choice";
 import { inspectPrintFile, readLimitedBody } from "@/lib/printer-automation/templates";
 
 export const runtime = "nodejs";
@@ -55,9 +56,21 @@ export const GET = (req: NextRequest) => handle(req, async () => {
     return NextResponse.json({ idle: isFreshIdle(p, Date.now()), status: p?.status, inventory: p?.materialInventory }, { headers });
   }
   const templates = (await catalog()).filter(t => normalizePrinterModel(t.model) === normalizePrinterModel(printer.model));
-  if (format === "file") {
+  if (format === "file" || format === "image") {
     const selected = templates.find(t => t.id === req.nextUrl.searchParams.get("template"));
     if (!selected) throw new AutomationError("Vorlage passt nicht zum Drucker.", 404);
+    if (format === "image") {
+      let image: Uint8Array;
+      if (selected.id.startsWith("local:")) {
+        const key = selected.id.slice(6);
+        if (!/^[a-zA-Z0-9_-]+$/.test(key)) throw new AutomationError("Vorlagen-ID ungültig.");
+        image = await fs.readFile(path.join(preparedDirectory(), key, "vorschau.png"));
+      } else {
+        image = await storedPreview(await storedTemplate(selected.id));
+      }
+      return new Response(new Uint8Array(image), { headers: { ...headers, "Content-Type": "image/png",
+        "X-Content-SHA256": createHash("sha256").update(image).digest("hex") } });
+    }
     let bytes: Buffer, filename: string, hash: string | undefined;
     if (selected.id.startsWith("local:")) {
       const key = selected.id.slice(6);

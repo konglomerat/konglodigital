@@ -1,3 +1,4 @@
+import { unzipSync } from "fflate";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -28,6 +29,16 @@ export async function storedBytes(template: PrintTemplate) {
   const { data, error } = await createSupabaseAdminClient().storage.from(AUTOMATION_BUCKET).download(template.storage_path);
   if (error || !data || data.size > MAX_TEMPLATE_BYTES) throw new AutomationError("Druckdatei nicht verfügbar.", 409);
   return Buffer.from(await data.arrayBuffer());
+}
+
+export async function storedPreview(template: PrintTemplate) {
+  const bytes = await storedBytes(template);
+  const paths = [`Metadata/plate_${template.plate}.png`, `Metadata/plate_${template.plate}_small.png`,
+    `Metadata/plate_no_light_${template.plate}.png`, `Metadata/top_${template.plate}.png`];
+  const entries = unzipSync(bytes, { filter: entry => paths.includes(entry.name) && entry.originalSize <= 4 * 1024 * 1024 });
+  const png = paths.map(name => entries[name]).find(image => image?.length);
+  if (!png) throw new AutomationError("Die Druckdatei enthält kein Vorschaubild für diese Platte.", 404);
+  return png;
 }
 
 // Called only when saving a loop. Its database record and worker are bound to a physical printer.
