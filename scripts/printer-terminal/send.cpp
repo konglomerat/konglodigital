@@ -98,7 +98,13 @@ int main(int argc, char **argv) {
     for(int i=0; !seen && i<400; i++){if(i%80==0) poll(); pump();}
     if (!seen) std::_Exit(12);
     if (probe) std::_Exit(0);
-    if (!idle || nowMs()-seen>15000) std::_Exit(13);
+    const auto latestStart = cfg.value("deadlineMs", 0LL);
+    auto expired = [&](){
+        const auto wall = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        return latestStart && wall >= latestStart;
+    };
+    if (expired() || !idle || nowMs()-seen>15000) std::_Exit(13);
     BBL::PrintParams params{};
     params.dev_id=device; params.dev_name=cfg.at("printerName").get<std::string>();
     params.filename=cfg.at("file").get<std::string>(); params.config_filename=cfg.at("configFile").get<std::string>();
@@ -113,7 +119,7 @@ int main(int argc, char **argv) {
     params.use_ssl_for_ftp=params.use_ssl_for_mqtt=true;
     std::atomic<bool> done{false};
     int result=-1;
-    auto cancelled=[&](){return !sentStage && (!idle || nowMs()-seen>25000 || !connected);};
+    auto cancelled=[&](){return !sentStage && (expired() || !idle || nowMs()-seen>25000 || !connected);};
     // The process boundary distinguishes preflight refusal from an ambiguous SDK result.
     std::thread worker([&](){
         result=start(agent,params,[&](int stage,int,Str){ if(stage==BBL::PrintingStageSending)sentStage=true; },

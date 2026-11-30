@@ -81,6 +81,17 @@ test('15 minutes of continuously observed idle are required', () => {
     assert.equal(result.ready, false); assert.equal(result.idleSince, iso(now));
   }
 });
+test('counts idle time between device observations even when processing is delayed', () => {
+  const start = decisions.observeIdle({}, printer, now + 2000);
+  const last = { idle_since: start.idleSince, last_observed_at: printer.statusObservedAt };
+  for (let seconds = 30; seconds <= 900; seconds += 30) {
+    const time = now + seconds * 1000;
+    const result = decisions.observeIdle(last, { ...printer, statusObservedAt: iso(time) }, time + 2000);
+    assert.equal(result.idleSince, iso(now));
+    assert.equal(result.ready, seconds === 900);
+    last.last_observed_at = iso(time);
+  }
+});
 test('cached, cloud-only, stale, missing and non-idle status never starts the timer', () => {
   for (const patch of [{ liveStateConfirmed: false }, { statusSource: 'cloud' }, { statusStale: true }, { statusObservedAt: iso(now - 30_001) }, { statusObservedAt: 'bad' },
     { statusObservedAt: iso(now + 3_000) }, ...['printing', 'paused', 'offline', 'error', 'unknown'].map(status => ({ status }))]) {
@@ -599,6 +610,7 @@ test('prepared choices keep model-specific plate images and verify the slicer pr
   const query = { select() { return this; }, eq() { return this; }, limit() { return this; },
     async maybeSingle() { return { data: saved ? { id: 'saved' } : null }; } };
   const registry = compile('src/lib/printer-automation/template-choice.ts', {
+    fflate,
     'node:fs/promises': { default: { readFile: async () => bytes } }, 'node:path': { default: path },
     '@/lib/supabase/admin': { createSupabaseAdminClient: () => ({ from: () => query }) },
     './auth': { AutomationError: Error }, './decision': decisions, './templates': templates, './types': types,

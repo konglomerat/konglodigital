@@ -24,7 +24,7 @@ async function readBody(req, limit = 70 * 1024 * 1024) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-export function runAdapter(command, request, timeoutMs = 20_000) {
+export function runAdapter(command, request, timeoutMs = 65_000) {
   if (!Array.isArray(command) || !command.length || !path.isAbsolute(command[0]) || command.some(x => typeof x !== 'string')) throw new Error('Invalid adapter command');
   return new Promise((resolve, reject) => {
     const proc = spawn(command[0], command.slice(1), { shell: false, stdio: ['pipe', 'pipe', 'ignore'], timeout: timeoutMs, killSignal: 'SIGKILL' });
@@ -147,7 +147,7 @@ export function createBridgeServer(config, { capture = camera => camera.type ===
           operation: 'start', printerId: id, runId, filePath, sha256, plate, useAms, amsMapping, model,
           expectedJobName: `konglo-${runId}`, imageCapturedAt, requireFreshIdle: true,
           material, requireFreshMaterial: true,
-          deadlineAt: new Date(Math.min(Date.now() + 20_000, captured + 60_000)).toISOString(),
+          deadlineAt: new Date(Math.min(Date.now() + 20_000, captured + 60_000, materialTime + 30_000)).toISOString(),
         });
         if (receipt.runId === runId && ['accepted', 'rejected', 'unknown'].includes(receipt.state)) state = receipt.state;
       } catch { state = 'unknown'; }

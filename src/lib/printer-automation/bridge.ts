@@ -90,7 +90,7 @@ export async function dispatchPrint(runId: string, template: PrintTemplate, file
     body: JSON.stringify({ runId, file: file.toString("base64"), sha256: template.sha256,
       model: template.model, plate: template.plate, useAms: material.slot.source === "ams",
       amsMapping: material.slot.source === "ams" ? [material.slot.id] : [], material, imageCapturedAt }),
-  }, 25_000);
+  }, 70_000);
   const result = JSON.parse((await readLimitedBody(response.body, 16_384)).toString());
   if (result.runId !== runId || !["accepted", "rejected", "unknown"].includes(result.state)) throw new Error("Invalid dispatch receipt");
   return result.state as "accepted" | "rejected" | "unknown";

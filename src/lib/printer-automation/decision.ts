@@ -20,11 +20,12 @@ export function observeIdle(automation: Automation, printer: BambuPrinter | unde
   const previous = Date.parse(automation.last_observed_at ?? "");
   const idle = Date.parse(automation.idle_since ?? "");
   if (!isFreshIdle(printer, now)) return { idleSince: null, ready: false };
-  const continuous = Number.isFinite(previous) && previous <= now
-    && now - previous <= MAX_OBSERVATION_GAP_MS
+  const observed = Date.parse(printer!.statusObservedAt!);
+  const continuous = Number.isFinite(previous) && previous <= observed
+    && observed - previous <= MAX_OBSERVATION_GAP_MS && now - previous <= MAX_OBSERVATION_GAP_MS
     && Number.isFinite(idle) && idle <= previous;
-  const idleSince = continuous ? automation.idle_since! : new Date(now).toISOString();
-  return { idleSince, ready: now - Date.parse(idleSince) >= IDLE_MS };
+  const idleSince = continuous ? automation.idle_since! : new Date(observed).toISOString();
+  return { idleSince, ready: observed - Date.parse(idleSince) >= IDLE_MS };
 }
 
 export function isClearBed(verdict: BedVerdict) {

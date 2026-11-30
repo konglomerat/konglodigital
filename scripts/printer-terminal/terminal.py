@@ -23,8 +23,6 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-import serial
-from serial.tools.list_ports import comports
 
 MAX_FILE = 50 * 1024 * 1024
 SUPPORT = Path(
@@ -274,7 +272,7 @@ def sdk_call(cfg, printer, directory, mode, params=None):
     if not camera:
         raise Refusal("Bambu-Anbindung fehlt")
     native = cfg.get("senderDirectory")
-    if native:
+    if native and cfg.get("senderTokenFile"):
         refresh_login(cfg)
     auth = json.loads(Path(cfg["bambuTokens"]).read_text())
     ttl = int(auth["expiresAt"] / 1000 - time.time())
@@ -900,6 +898,9 @@ def main():
             sdk_call(cfg, {"id": args.probe, "name": ""}, Path(directory), "probe")
         print("Bambu-Sitzung und Live-Status bestaetigt")
         return
+    import serial
+    from serial.tools.list_ports import comports
+
     while True:
         try:
             ports = [
