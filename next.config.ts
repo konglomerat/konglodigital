@@ -20,6 +20,17 @@ const nextConfig: NextConfig = {
         destination: "/:lang/showcase/:path*",
         permanent: true,
       },
+      // Eigenbelege entstehen jetzt direkt beim Erfassen einer Ausgabe.
+      {
+        source: "/receipts/eigenbeleg",
+        destination: "/receipts/expense",
+        permanent: true,
+      },
+      {
+        source: "/:lang(de|en)/receipts/eigenbeleg",
+        destination: "/:lang/receipts/expense",
+        permanent: true,
+      },
     ];
   },
 };

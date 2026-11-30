@@ -286,6 +286,18 @@ export const handleCashReceipt = async (
       fileContentType: receipt.file.contentType,
     });
 
+    // Sonst ist ein fehlender Anhang nur eine Warnung. Den Eigenbeleg kann
+    // aber niemand nachreichen, deshalb entsteht ohne ihn keine Buchung.
+    if (body.requireReceiptFile === true && !upload.receiptFileId) {
+      return NextResponse.json(
+        {
+          error:
+            "Der Eigenbeleg konnte nicht zu Campai hochgeladen werden. Es wurde nichts gebucht, bitte versuche es noch einmal.",
+        },
+        { status: 502 },
+      );
+    }
+
     if (receipt.costCenter2 !== null && receipt.costCenter1 === null) {
       receipt.costCenter1 = 9;
     }

@@ -170,9 +170,9 @@ export default function UmbuchungPage() {
       {
         reason: REASON,
         occasion: values.occasion,
-        documentReference: values.basis,
+        basis: values.basis,
         transactionDate: values.transactionDate,
-        transferAmount: values.amountEuro,
+        amount: values.amountEuro,
         senderName: associationName,
         senderArea: senderLabel,
         receiverName: associationName,

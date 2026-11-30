@@ -6,27 +6,18 @@ export const associationName = "Konglomerat e.V.";
 
 export type ReceiptValues = {
   reason: string;
-  reasonOther?: string;
   occasion: string;
-  documentReference?: string;
+  /** Berechnung oder Grundlage, eigener Abschnitt unter dem Anlass. */
+  basis?: string;
   transactionDate: string;
-  income?: string;
-  expense?: string;
-  transferAmount?: string;
+  amount: string;
+  /** Ohne Angabe vergibt das PDF selbst eine Nummer. */
+  receiptNumber?: string;
   senderName: string;
-  senderAdditional?: string;
-  senderAccount?: string;
   senderArea?: string;
-  senderShowcase?: string;
-  senderSplit?: string;
   receiverName: string;
-  receiverAdditional?: string;
   receiverAccount?: string;
   receiverArea?: string;
-  receiverShowcase?: string;
-  receiverSplit?: string;
-  invoiceStatus?: "offen" | "bezahlt";
-  notes?: string;
 };
 
 type ReceiptPdfKind = {
@@ -34,22 +25,22 @@ type ReceiptPdfKind = {
   /** Kürzel vor der Belegnummer, z. B. „EGB“. */
   numberPrefix: string;
   filePrefix: string;
-  /** Überschrift über `documentReference`. */
-  referenceLabel: string;
+  /** Steht vor `reason`. */
+  reasonLabel: string;
 };
 
 export const EIGENBELEG_PDF: ReceiptPdfKind = {
   title: "Eigenbeleg",
   numberPrefix: "EGB",
   filePrefix: "eigenbeleg",
-  referenceLabel: "Verweis",
+  reasonLabel: "Begründung",
 };
 
 export const UMBUCHUNG_PDF: ReceiptPdfKind = {
   title: "Umbuchungsbeleg",
   numberPrefix: "UMB",
   filePrefix: "umbuchungsbeleg",
-  referenceLabel: "Grundlage",
+  reasonLabel: "Beleg für",
 };
 
 function getFormattedDate(value: string) {
@@ -74,7 +65,10 @@ function normalizeValue(value?: string) {
   return trimmed.length > 0 ? trimmed : "-";
 }
 
-function generateBelegnummer(prefix: string, date: string) {
+export function createReceiptNumber(
+  { numberPrefix }: ReceiptPdfKind,
+  date: string,
+) {
   const d = date ? new Date(date) : new Date();
   const dd = String(d.getDate()).padStart(2, "0");
   const mm = String(d.getMonth() + 1).padStart(2, "0");
@@ -83,7 +77,7 @@ function generateBelegnummer(prefix: string, date: string) {
   const hh = String(now.getHours()).padStart(2, "0");
   const mi = String(now.getMinutes()).padStart(2, "0");
   const ss = String(now.getSeconds()).padStart(2, "0");
-  return `${prefix}${yy}${mm}${dd}${hh}${mi}${ss}`;
+  return `${numberPrefix}${yy}${mm}${dd}${hh}${mi}${ss}`;
 }
 
 function formatAmount(value?: string) {
@@ -97,27 +91,14 @@ function formatAmount(value?: string) {
   });
 }
 
-function buildSenderLine(values: ReceiptValues) {
-  const parts = [values.senderName];
-  if (values.senderAccount?.trim())
-    parts.push(`– ${values.senderAccount.trim()} –`);
-  if (values.senderArea?.trim()) parts.push(`– ${values.senderArea.trim()} –`);
-  if (values.senderShowcase?.trim()) parts.push(values.senderShowcase.trim());
-  if (values.senderSplit?.trim()) parts.push(`(${values.senderSplit.trim()})`);
-  return parts.join(" ");
-}
-
-function buildReceiverLine(values: ReceiptValues) {
-  const parts = [values.receiverName];
-  if (values.receiverAccount?.trim())
-    parts.push(`– ${values.receiverAccount.trim()} –`);
-  if (values.receiverArea?.trim())
-    parts.push(`– ${values.receiverArea.trim()} –`);
-  if (values.receiverShowcase?.trim())
-    parts.push(values.receiverShowcase.trim());
-  if (values.receiverSplit?.trim())
-    parts.push(`(${values.receiverSplit.trim()})`);
-  return parts.join(" ");
+function buildPartyLine(name: string, ...details: (string | undefined)[]) {
+  return [
+    name,
+    ...details
+      .map((detail) => detail?.trim())
+      .filter(Boolean)
+      .map((detail) => `– ${detail} –`),
+  ].join(" ");
 }
 
 async function loadLogoAsDataUrl(): Promise<string | null> {
@@ -200,8 +181,9 @@ async function registerFiraSansFonts(doc: jsPDF) {
 
 export async function createReceiptPdf(
   values: ReceiptValues,
-  { title, numberPrefix, filePrefix, referenceLabel }: ReceiptPdfKind,
+  kind: ReceiptPdfKind,
 ) {
+  const { title, filePrefix, reasonLabel } = kind;
   const doc = new jsPDF({
     orientation: "landscape",
     unit: "mm",
@@ -217,7 +199,8 @@ export async function createReceiptPdf(
   const contentW = pageW - margin * 2; // ~178
   const leftColW = contentW * 0.634; // ~113 – matches template 326.2/514.4
   const rightColX = margin + leftColW + 3;
-  const belegnummer = generateBelegnummer(numberPrefix, values.transactionDate);
+  const belegnummer =
+    values.receiptNumber || createReceiptNumber(kind, values.transactionDate);
 
   // ── colours (from template HTML) ──
   const dark: [number, number, number] = [34, 34, 34]; // #222222
@@ -268,16 +251,12 @@ export async function createReceiptPdf(
   y += 3;
   drawDashedLine(y);
 
-  // ── Row 2: Beleg für / Von / An ──
+  // ── Row 2: Begründung / Von / An ──
   y += 6;
-  const reasonText =
-    values.reason === "Sonstiges" && values.reasonOther?.trim()
-      ? values.reasonOther.trim()
-      : values.reason;
   doc.setFont("FiraSans", "bold");
   doc.setFontSize(12);
   doc.setTextColor(...dark);
-  doc.text(`Beleg für: ${reasonText.toUpperCase()}`, margin, y);
+  doc.text(`${reasonLabel}: ${values.reason.toUpperCase()}`, margin, y);
 
   // Von:
   y += 8;
@@ -287,7 +266,7 @@ export async function createReceiptPdf(
   doc.text("Von:", margin, y);
   doc.setFont("FiraSansCondensed", "normal");
   doc.setFontSize(10);
-  const senderText = buildSenderLine(values);
+  const senderText = buildPartyLine(values.senderName, values.senderArea);
   const senderLines = doc.splitTextToSize(senderText, leftColW - 18);
   doc.text(senderLines, margin + 14, y);
   y += senderLines.length * 4.5 + 2;
@@ -299,7 +278,11 @@ export async function createReceiptPdf(
   doc.text("An:", margin, y);
   doc.setFont("FiraSansCondensed", "normal");
   doc.setFontSize(10);
-  const receiverText = buildReceiverLine(values);
+  const receiverText = buildPartyLine(
+    values.receiverName,
+    values.receiverAccount,
+    values.receiverArea,
+  );
   const receiverLines = doc.splitTextToSize(receiverText, leftColW - 18);
   doc.text(receiverLines, margin + 14, y);
   y += receiverLines.length * 4.5 + 4;
@@ -325,73 +308,26 @@ export async function createReceiptPdf(
   doc.text(occasionLines, margin, leftY);
   leftY += occasionLines.length * 4.5 + 3;
 
-  // -- Verweis --
-  if (values.documentReference?.trim()) {
+  // -- Grundlage --
+  if (values.basis?.trim()) {
     doc.setFont("FiraSans", "bold");
     doc.setFontSize(9);
     doc.setTextColor(...dark);
-    doc.text(`– ${referenceLabel} –`, margin, leftY);
+    doc.text("– Grundlage –", margin, leftY);
     leftY += 4.5;
 
     doc.setFont("FiraSansCondensed", "normal");
     doc.setFontSize(9);
     doc.setTextColor(...dark);
     const refLines = doc.splitTextToSize(
-      values.documentReference.trim(),
+      values.basis.trim(),
       leftColW - 2,
     );
     doc.text(refLines, margin, leftY);
-    leftY += refLines.length * 4 + 2;
-  }
-
-  // additional amounts info
-  const incomeFormatted = formatAmount(values.income);
-  const expenseFormatted = formatAmount(values.expense);
-  const transferFormatted = formatAmount(values.transferAmount);
-
-  const secondaryParts: string[] = [];
-  if (incomeFormatted) secondaryParts.push(`Einnahme: ${incomeFormatted} €`);
-  if (expenseFormatted) secondaryParts.push(`Ausgabe: ${expenseFormatted} €`);
-  if (transferFormatted)
-    secondaryParts.push(`Umbuchung: ${transferFormatted} €`);
-
-  if (secondaryParts.length > 1) {
-    leftY += 2;
-    doc.setFont("FiraSans", "normal");
-    doc.setFontSize(7.5);
-    doc.setTextColor(...muted);
-    doc.text(secondaryParts.join("  |  "), margin, leftY);
-    leftY += 4;
-  }
-
-  // status
-  if (values.invoiceStatus) {
-    doc.setFont("FiraSans", "normal");
-    doc.setFontSize(7.5);
-    doc.setTextColor(...muted);
-    doc.text(
-      `Status: ${values.invoiceStatus === "bezahlt" ? "bezahlt" : "offen"}`,
-      margin,
-      leftY,
-    );
-    leftY += 4;
-  }
-
-  // notes
-  if (values.notes?.trim()) {
-    leftY += 1;
-    doc.setFont("FiraSans", "normal");
-    doc.setFontSize(7.5);
-    doc.setTextColor(...muted);
-    const noteLines = doc.splitTextToSize(values.notes.trim(), leftColW - 2);
-    doc.text(noteLines, margin, leftY);
   }
 
   // -- Right: Gesamtbetrag + Transaktionsdatum --
   let rightY = row3Y;
-  const primaryAmount =
-    transferFormatted ?? expenseFormatted ?? incomeFormatted ?? "-";
-
   doc.setFont("FiraSans", "bold");
   doc.setFontSize(11);
   doc.setTextColor(...dark);
@@ -401,7 +337,7 @@ export async function createReceiptPdf(
   doc.setFont("FiraSans", "normal");
   doc.setFontSize(11);
   doc.setTextColor(...dark);
-  doc.text(`${primaryAmount} EURO`, rightColX, rightY);
+  doc.text(`${formatAmount(values.amount) ?? "-"} EURO`, rightColX, rightY);
   rightY += 9;
 
   doc.setFont("FiraSans", "bold");
@@ -456,18 +392,6 @@ export async function createReceiptPdf(
   const fileName = `${filePrefix}-${fileDate}.pdf`;
   const bytes = new Uint8Array(doc.output("arraybuffer"));
   return { fileName, bytes };
-}
-
-export function downloadPdf(bytes: Uint8Array, fileName: string) {
-  const blob = new Blob([bytes as BlobPart], { type: "application/pdf" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 export function bytesToBase64(bytes: Uint8Array) {

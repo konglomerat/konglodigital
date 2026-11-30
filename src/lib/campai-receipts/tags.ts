@@ -3,7 +3,7 @@
 // oder später über `finance/receipts/{id}/tags`, das die Liste ersetzt.
 //
 // Campai erlaubt höchstens 20 Tags je Beleg mit je 1–40 Zeichen. „API“ setzt
-// die App immer, der Eigenbeleg zusätzlich seinen Grund — beides zählt mit.
+// die App immer, die Umbuchung zusätzlich „Umbuchung“ — beides zählt mit.
 import { loadCampaiConfig } from "./config";
 import { MAX_RECEIPT_TAG_LENGTH } from "./tag-rules";
 

@@ -19,12 +19,7 @@ const BOOKING_GROUPS = [
       {
         href: "/receipts/expense",
         label: "Ausgabe erfassen",
-        description: "Beleg für eine Ausgabe hinzufügen",
-      },
-      {
-        href: "/receipts/eigenbeleg",
-        label: "Eigenbeleg",
-        description: "Wenn es keinen Originalbeleg gibt",
+        description: "Auch wenn der Originalbeleg fehlt",
       },
       {
         href: "/receipts/umbuchung",

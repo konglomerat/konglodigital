@@ -21,6 +21,13 @@ import ReceiptUploadSection from "../../components/ui/ReceiptUploadSection";
 import ReceiptsPageHeader from "../create/header";
 import ReceiptTagField from "../ReceiptTagField";
 import {
+  associationName,
+  bytesToBase64,
+  createReceiptNumber,
+  createReceiptPdf,
+  EIGENBELEG_PDF,
+} from "../receipt-pdf";
+import {
   AutocompleteInput,
   type Suggestion,
 } from "../../components/ui/autocomplete-input";
@@ -29,6 +36,7 @@ import FieldShell from "@/components/knglmrt/FieldShell";
 import FormSection from "@/components/knglmrt/FormSection";
 import NativeSelect from "@/components/knglmrt/NativeSelect";
 import Notice from "@/components/knglmrt/Notice";
+import { compactText } from "@/lib/campai-receipts/parsers";
 import {
   euroAmountPattern,
   euroAmountValidationMessage,
@@ -47,15 +55,8 @@ type FormValues = {
   notes: string;
 };
 
-const bytesToBase64 = (bytes: Uint8Array) => {
-  const chunkSize = 0x8000;
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const chunk = bytes.subarray(i, i + chunkSize);
-    binary += String.fromCharCode(...chunk);
-  }
-  return btoa(binary);
-};
+// Steht als Begründung auf dem Eigenbeleg.
+const EIGENBELEG_REASON = "Originalbeleg verloren";
 
 export default function AusgabePage() {
   const {
@@ -94,6 +95,9 @@ export default function AusgabePage() {
 
   // File state — multiple files get bundled into a single PDF
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+
+  // Ohne Originalbeleg entsteht aus den Angaben ein Eigenbeleg als PDF.
+  const [withoutReceipt, setWithoutReceipt] = useState(false);
 
   // Optionale Tags; „API“ setzt der Server selbst dazu.
   const [tags, setTags] = useState<string[]>([]);
@@ -154,7 +158,7 @@ export default function AusgabePage() {
   }, []);
 
   const onSubmit = async (values: FormValues) => {
-    if (selectedFiles.length === 0) {
+    if (!withoutReceipt && selectedFiles.length === 0) {
       setResult({ error: "Bitte einen Beleg hochladen." });
       return;
     }
@@ -165,20 +169,52 @@ export default function AusgabePage() {
     setIsSubmitting(true);
     setResult(null);
     try {
-      const receiptFile = await buildReceiptFile(selectedFiles);
+      // Wie der Server kürzen, damit PDF und Campai dieselbe Nummer tragen.
+      const enteredNumber = compactText(values.belegnummer).slice(0, 30);
+      const receiptNumber =
+        enteredNumber ||
+        (withoutReceipt
+          ? createReceiptNumber(EIGENBELEG_PDF, values.belegdatum)
+          : undefined);
+
       let fileData: {
         receiptFileBase64: string;
         receiptFileName: string;
         receiptFileContentType: string;
       } | null = null;
-      if (receiptFile) {
-        const bytes = new Uint8Array(await receiptFile.arrayBuffer());
+      if (withoutReceipt) {
+        const { bytes, fileName } = await createReceiptPdf(
+          {
+            reason: EIGENBELEG_REASON,
+            occasion: values.beschreibung,
+            transactionDate: values.belegdatum,
+            amount: values.betragEuro,
+            receiptNumber,
+            senderName: associationName,
+            senderArea:
+              costCenters.find((cc) => cc.value === values.costCenter2)
+                ?.label ?? values.costCenter2,
+            receiverName: creditorName,
+            receiverAccount: String(creditorAccount),
+          },
+          EIGENBELEG_PDF,
+        );
         fileData = {
           receiptFileBase64: bytesToBase64(bytes),
-          receiptFileName: receiptFile.name,
-          receiptFileContentType:
-            receiptFile.type || "application/octet-stream",
+          receiptFileName: fileName,
+          receiptFileContentType: "application/pdf",
         };
+      } else {
+        const receiptFile = await buildReceiptFile(selectedFiles);
+        if (receiptFile) {
+          const bytes = new Uint8Array(await receiptFile.arrayBuffer());
+          fileData = {
+            receiptFileBase64: bytesToBase64(bytes),
+            receiptFileName: receiptFile.name,
+            receiptFileContentType:
+              receiptFile.type || "application/octet-stream",
+          };
+        }
       }
       const response = await fetch("/api/campai/receipts/expense", {
         method: "POST",
@@ -186,13 +222,15 @@ export default function AusgabePage() {
         body: JSON.stringify({
           description: values.beschreibung,
           transactionDate: values.belegdatum,
-          receiptNumber: values.belegnummer || undefined,
+          receiptNumber,
           counterpartyAccount: creditorAccount,
           counterpartyName: creditorName,
           expense: values.betragEuro,
           costCenter2: values.costCenter2,
           internalNote: values.notes || undefined,
           tags,
+          // Den Eigenbeleg gibt es nur hier — ohne ihn nicht buchen.
+          requireReceiptFile: withoutReceipt,
           ...fileData,
         }),
       });
@@ -219,7 +257,13 @@ export default function AusgabePage() {
       setCreditorName("");
       setShowCreatePanel(false);
       setSelectedFiles([]);
+      setWithoutReceipt(false);
       setTags([]);
+    } catch (error) {
+      setResult({
+        error:
+          error instanceof Error ? error.message : "Speichern fehlgeschlagen.",
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -256,6 +300,32 @@ export default function AusgabePage() {
           files={selectedFiles}
           onFilesChange={setSelectedFiles}
           required
+          withoutReceipt={{
+            label: "Originalbeleg verloren/nicht vorhanden",
+            checked: withoutReceipt,
+            onChange: setWithoutReceipt,
+            info: (
+              // Der Ton „blau“ ist im Theme grün, daher die Fläche direkt setzen.
+              <Notice
+                tone="blau"
+                title="Eigenbeleg statt Originalbeleg"
+                className="bg-info-soft!"
+              >
+                <p>
+                  Aus deinen Angaben wird automatisch ein Eigenbeleg als PDF
+                  erstellt und an die Buchung in Campai angehängt. Der
+                  Buchungstext steht dort als Anlass.
+                </p>
+                <p className="mt-3">
+                  <strong>Bitte keinen Eigenbeleg erstellen für:</strong>{" "}
+                  Fördermittel, Mieten und Nebenkosten, Barabhebungen und
+                  Einzahlungen aus der Kasse, Löhne, Krankenkassen- und
+                  Mitgliedsbeiträge oder Ehrenamtspauschalen. Dafür gibt es
+                  andere Nachweise, z. B. Verträge, Bescheide oder Kontoauszüge.
+                </p>
+              </Notice>
+            ),
+          }}
         />
 
         {/* 2. Zahlungsempfänger */}
@@ -347,7 +417,7 @@ export default function AusgabePage() {
               />
               <Field
                 label="Belegnummer"
-                hint="Optional – wird automatisch vergeben wenn leer."
+                hint="Bitte möglichst die Nummer vom Beleg übernehmen. Nur wenn es keine gibt, leer lassen, dann wird sie automatisch vergeben."
                 error={errors.belegnummer?.message}
                 placeholder="z. B. RE-2024-001"
                 {...register("belegnummer")}
