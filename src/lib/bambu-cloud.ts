@@ -1315,6 +1315,8 @@ export const fetchPrintersFromCloud = async ({ includeJobImages = false } = {}):
         : typeof printStatus?.progress === "number"
           ? printStatus.progress
           : 0;
+    const finished = status === "idle" && ["FINISH", "FINISHED", "SUCCESS", "COMPLETE", "COMPLETED"].includes(freshPushStatus?.gcode_state?.toUpperCase() ?? "")
+      && Number(freshPushStatus?.mc_percent) === 100;
     const hasActiveJob = ["printing", "paused", "error"].includes(status);
     const progress = hasActiveJob ? reportedProgress : 0;
     const jobName =
@@ -1335,8 +1337,8 @@ export const fetchPrintersFromCloud = async ({ includeJobImages = false } = {}):
       serial: device.serial,
       status,
       progress,
-      finishedJobId: status === "idle" && ["FINISH", "FINISHED", "SUCCESS", "COMPLETE", "COMPLETED"].includes(freshPushStatus?.gcode_state?.toUpperCase() ?? "")
-        && Number(freshPushStatus?.mc_percent) === 100
+      finishedJobName: finished ? freshPushStatus?.subtask_name || freshPushStatus?.gcode_file || "" : undefined,
+      finishedJobId: finished
         ? [freshPushStatus?.subtask_id, freshPushStatus?.task_id].map(id => String(id ?? "")).find(id => /^[1-9]\d*$/.test(id))
         : undefined,
       jobId: hasActiveJob ? [pushStatus?.subtask_id, pushStatus?.task_id, printStatus?.task_id]

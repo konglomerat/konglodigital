@@ -20,6 +20,7 @@ export interface BambuPrinter {
   jobName?: string;
   jobId?: string;
   finishedJobId?: string;
+  finishedJobName?: string;
   jobImageUrl?: string;
   statusDetail?: string;
   rawStatus?: string;

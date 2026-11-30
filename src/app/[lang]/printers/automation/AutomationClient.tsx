@@ -260,10 +260,10 @@ export default function AutomationClient() {
     {!overview && !error && <p role="status">Druckautomatik wird geladen …</p>}
     {overview && <>
       <details className="rounded-lg border border-border px-4 py-2 text-sm">
-        <summary className="cursor-pointer font-semibold">Fehlerüberwachung</summary>
+        <summary className="cursor-pointer font-semibold">Drucküberwachung und Telegram</summary>
         <p className="mt-2">Bei P2S und H2D ruft der Dienst die Warnungen der Bambu-KI etwa jede Minute ab. Bei anderen Modellen prüft OpenAI während des Drucks alle 15 Minuten ein Kamerabild.</p>
         <p>Letzter Durchlauf: {overview.monitor?.lastTick ? timestamp(overview.monitor.lastTick) : "Noch keine Rückmeldung"}.</p>
-        <p>Telegram: {overview.monitor?.telegramConfigured ? "Thema für Fehlermeldungen eingerichtet" : "Thema für Fehlermeldungen noch nicht verbunden"}.
+        <p>{overview.monitor?.telegramConfigured ? "Bei Druckende sendet KongloDigital ein Kamerabild ins Telegram-Thema „3D-Druck Überwachung“." : "Das Telegram-Thema für Druckmeldungen ist noch nicht verbunden."}
           {!!overview.monitor?.pending && ` Ausstehende Bildmeldungen: ${overview.monitor.pending}.`}</p>
       </details>
       {overview.storage.message && <p role="status" className="rounded-lg bg-warning-soft p-4 text-sm">{overview.storage.message}</p>}

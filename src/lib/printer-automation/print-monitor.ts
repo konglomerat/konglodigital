@@ -15,7 +15,8 @@ const interval = 15 * 60_000;
 const directory = () => path.resolve(process.env.PRINTER_AUTOMATION_DATA_DIR || ".data/printer-automation", "druckueberwachung");
 const statePath = () => path.join(directory(), "status.json");
 type Check = { nativeFindings?: string[]; job: string; progress: number; incident: boolean; checkedAt: string; result: string };
-type State = { nativeCheckedAt?: number; startedAt: number; printers: Record<string, Check>; active: number; completedAt?: string };
+type ObservedPrint = { taskId?: string; localKey?: string; name?: string; active?: boolean };
+type State = { completionJobs?: Record<string, ObservedPrint>; nativeCheckedAt?: number; startedAt: number; printers: Record<string, Check>; active: number; completedAt?: string };
 type Alert = { jpeg?: string; caption: string };
 
 async function writeJson(file: string, data: unknown) {
@@ -90,23 +91,77 @@ export async function monitorSummary() {
   return { lastTick: state.completedAt ?? null, telegramConfigured: Boolean(config), pending: pending.length, checks: state.printers, active: state.active };
 }
 
-// Private, one-off subscriptions are keyed by the Bambu task ID, independent of the series counter.
+// A pre-existing subscription (e.g. a custom caption) wins when the monitor discovers the same job.
+async function registerPhoto(printer: BambuPrinter, key: string, name: string | undefined, ready = false) {
+  const file = path.join(directory(), `completion-${ready ? "ready" : "watch"}-${key}.json`);
+  const request = { printerId: printer.id, jobName: name, caption: `${printer.name} · Druck fertig${name ? "\n" + name : ""}`.slice(0, 900) };
+  const temp = file + "." + randomUUID();
+  try {
+    await fs.writeFile(temp, JSON.stringify(request), { mode: 0o600, flag: "wx" });
+    try { await fs.link(temp, file); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  } finally { await fs.rm(temp, { force: true }); }
+}
+
+async function observePrintJobs(printers: BambuPrinter[], state: State, now: number) {
+  const jobs = state.completionJobs ??= {};
+  for (const p of printers) {
+    if (!isFreshPrinterState(p, now)) continue;
+    const prior = jobs[p.id];
+    if (p.status === "printing" || p.status === "paused") {
+      const taskId = p.jobId || (prior?.active && prior.name === p.jobName ? prior.taskId : undefined);
+      if (taskId && taskId !== prior?.taskId) await registerPhoto(p, taskId, p.jobName);
+      const localKey = taskId ? undefined : (prior?.active && prior.name === p.jobName && prior.localKey) || "local" + randomUUID();
+      jobs[p.id] = { active: true, taskId, localKey, name: p.jobName || (taskId === prior?.taskId ? prior?.name : undefined) };
+      continue;
+    }
+    if (p.finishedJobId || p.finishedJobName !== undefined) {
+      // Local/SD jobs can have only a filename. Bind those to a previously observed active print.
+      const sameName = prior?.active && (!p.finishedJobName || p.finishedJobName === prior.name);
+      const taskId = p.finishedJobId || (sameName || !prior?.active ? prior?.taskId : undefined);
+      if (prior && p.finishedJobId && prior.taskId !== p.finishedJobId) {
+        await registerPhoto(p, p.finishedJobId, p.finishedJobName);
+      } else if (sameName && !p.finishedJobId) {
+        if (taskId) {
+          const dir = directory();
+          await fs.rename(path.join(dir, `completion-watch-${taskId}.json`), path.join(dir, `completion-ready-${taskId}.json`))
+            .catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
+        } else if (prior?.localKey) {
+          await registerPhoto(p, prior.localKey, p.finishedJobName || prior.name, true);
+        }
+      }
+      jobs[p.id] = { taskId };
+    } else if (!prior || p.status === "error" || p.status === "idle") {
+      jobs[p.id] = { taskId: prior?.taskId };
+    }
+  }
+}
+
 async function processCompletionPhotos(printers: BambuPrinter[]) {
   const dir = directory();
-  const names = (await fs.readdir(dir)).filter(n => /^completion-(?:watch|ready)-[1-9]\d{0,23}\.json$/.test(n));
+  const names = (await fs.readdir(dir)).filter(n => /^completion-(?:watch|ready)-(?:[1-9]\d{0,23}|local[a-f0-9-]{36})\.json$/.test(n));
   for (const name of names) {
     try {
-      const taskId = name.split("-")[2].slice(0, -5);
+      const taskId = name.slice(name.indexOf("-", "completion-".length) + 1, -5);
       const file = path.join(dir, name);
       const ready = path.join(dir, `completion-ready-${taskId}.json`);
       const alert = path.join(dir, `alarm-completion-${taskId}.json`);
       const request = JSON.parse(await fs.readFile(file, "utf8"));
       if (file !== ready) {
         const printer = printers.find(p => p.id === request.printerId);
-        if (printer?.jobId === taskId && isFreshPrinterState(printer, Date.now())) continue;
+        if (printer?.jobId === taskId && isFreshPrinterState(printer, Date.now())) {
+          if (["FAILED", "FAILURE"].includes(printer.rawStatus ?? "")) await fs.unlink(file);
+          continue;
+        }
         if (printer?.finishedJobId !== taskId || !isFreshPrinterState(printer, Date.now())) {
           const job = await fetchPrinterHistoryJob(request.printerId, taskId);
-          if (!job || job.title !== request.jobName || job.status !== "2" || !job.endTime) continue;
+          if (!job || !job.endTime) continue;
+          if (["3", "4"].includes(job.status)) {
+            // The cloud can briefly report cancellation even while the exact job is running.
+            if (printer && isFreshPrinterState(printer, Date.now()) && printer.jobId && printer.jobId !== taskId) await fs.unlink(file);
+            continue;
+          }
+          if (job.status !== "2") continue;
         }
         // Persist completion before camera I/O, which may have to retry on a subsequent tick.
         await fs.rename(file, ready);
@@ -209,8 +264,8 @@ async function tick() {
   const cameraDue = Date.now() - state.startedAt >= interval;
   if (cameraDue || Date.now() - (state.nativeCheckedAt ?? 0) >= 60_000) {
     const printers = await fetchPrintersFromCloud();
-    await processCompletionPhotos(printers);
     const now = Date.now();
+    await observePrintJobs(printers, state, now);
     const active = printers.filter(p => isFreshPrinterState(p, now) && p.status === "printing");
     if (cameraDue) state.startedAt = now;
     state.nativeCheckedAt = now;
@@ -219,6 +274,7 @@ async function tick() {
       if (isFreshPrinterState(p, now) && p.status === "idle" && state.printers[p.id]) state.printers[p.id].incident = false;
     }
     await writeJson(statePath(), state);
+    await processCompletionPhotos(printers);
     const nativePrinters = printers.filter(p => usesNativeDetection(p.model));
     await Promise.all(nativePrinters.map(p => checkNativePrinter(p, state, now)));
     const queue = cameraDue ? active.filter(p => !usesNativeDetection(p.model)) : [];

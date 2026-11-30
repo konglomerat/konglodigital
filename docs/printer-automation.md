@@ -473,6 +473,10 @@ Der Bearer-Token gilt auch für diesen Transport. Der Worker läuft im selben
 Compose-Projekt unter `/srv/konglo-printer`. Der separate Datenspeicher für
 Fotos und Entwürfe liegt dort im Unterverzeichnis `data`.
 
+### Fertigmeldungen mit Kamerabild
+
+Alle überwachten Drucker melden abgeschlossene Aufträge im Telegram-Thema „3D-Druck Überwachung“. Die Meldung enthält ein nach Druckende aufgenommenes Foto und den Link zu KongloDigital. Das gilt auch für manuelle Drucke und den letzten Durchlauf einer Serie. Bei vorübergehendem Kameraausfall versucht die Überwachung die Aufnahme erneut. Für einen lokalen Druck ohne Bambu-Auftragsnummer muss die Überwachung den laufenden Druck und seine erfolgreiche Fertigmeldung gesehen haben.
+
 ### Telegram-Button für die Abräumkontrolle
 
 Der Bot sendet Callback-Updates an `https://digital.konglomerat.org/api/telegram/printer-clearance`.

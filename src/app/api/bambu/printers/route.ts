@@ -6,9 +6,10 @@ export const GET = async () => {
   try {
     const printers = await fetchPrintersFromCloud();
     // Detailed material selection belongs to the admin automation endpoint.
-    return NextResponse.json({ printers: printers.map(({ materialInventory, finishedJobId, ...printer }) => {
+    return NextResponse.json({ printers: printers.map(({ materialInventory, finishedJobId, finishedJobName, ...printer }) => {
       void materialInventory;
       void finishedJobId;
+      void finishedJobName;
       return printer;
     }) });
   } catch (error) {
