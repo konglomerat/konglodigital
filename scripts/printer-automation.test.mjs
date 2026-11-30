@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
@@ -479,6 +479,7 @@ test('runner never dispatches in test mode or after stale status, revoked rights
       },
     };
     const runner = compile('src/lib/printer-automation/runner.ts', {
+      './local-state': { savePhotoBedCheck: async () => true },
       './print-monitor': {},
       'node:crypto': { randomUUID }, '@/lib/bambu-cloud': { fetchPrintersFromCloud: async () => [++fetches > 1 && scenario === 'material-changed' ? { ...live, materialInventory: undefined } : live] },
       '@/lib/access/access': accessChecks,
@@ -669,6 +670,7 @@ test('camera monitor checks only live prints and retries the matching Telegram p
     assert.ok(url.endsWith('/sendPhoto'));
     assert.equal(options.body.get('chat_id'), '-1001234');
     assert.equal(options.body.get('message_thread_id'), '42');
+    assert.equal(JSON.parse(options.body.get('reply_markup')).inline_keyboard[0][0].url, 'https://digital.konglomerat.org/printers/automation');
     assert.equal(await options.body.get('photo').text(), jpeg.toString());
     assert.match(options.body.get('caption'), /Werkstattdrucker/);
     if (++attempts === 1) return { ok: false };
@@ -806,17 +808,28 @@ test('a completed series run notifies the Telegram topic once while waiting for 
     },
   };
   const runner = compile('src/lib/printer-automation/runner.ts', {
-    'node:crypto': { randomUUID }, '@/lib/bambu-cloud': { fetchPrintersFromCloud: async () => [
+      './local-state': { savePhotoBedCheck: async () => true },
+    'node:crypto': { randomUUID, createHash }, '@/lib/bambu-cloud': { fetchPrintersFromCloud: async () => [
       { ...printer, name: 'P2S rechts', nativeDetection: { findings: ['Fremdkörper auf der Druckplatte'] }, statusObservedAt: iso(Date.now()) }] },
     '@/lib/access/access': accessChecks, '@/lib/access/server': { loadAccessOf: async () => accessForRoles(['admin']) },
     '@/lib/supabase/admin': { createSupabaseAdminClient: () => db }, './decision': decisions, './types': types,
-    './material': materials, './templates': templates, './vision': {}, './bridge': { getBridgeHealth: async () => ({}) }, './print-monitor': telegram,
+    './material': materials, './templates': templates, './vision': { inspectPrinterBed: async () => empty, printerBedVisionModel: () => 'test' }, './bridge': { capturePrinterImage: async () => ({ jpeg: Buffer.from('new'), capturedAt: iso(Date.now()), hash: 'new' }), getBridgeHealth: async () => ({}) }, './print-monitor': telegram,
   });
   const tick = () => runner.runAutomationTick();
   await tick(); assert.equal(a.phase, 'watching'); assert.equal(a.clearance_notice_revision, 1);
   a.series_paused = true; await tick(); assert.equal(messages.length, 0);
   a.series_paused = false; await tick(); await tick();
-  assert.deepEqual(messages, [{ chat_id: '-1001234', message_thread_id: 42, text: 'P2S rechts ist fertig. Bitte die Druckplatte abräumen. Noch 3 Drucke offen.' }]);
+  assert.equal(messages.length, 1);
+  assert.deepEqual(messages[0].reply_markup.inline_keyboard, [[{ text: 'Drucker geleert', callback_data: 'clear:run-a:1' }, { text: 'Konglodigital', url: 'https://digital.konglomerat.org/printers/automation' }]]);
+  const { reply_markup, ...payload } = messages[0];
+  assert.deepEqual(payload, { chat_id: '-1001234', message_thread_id: 42, text: 'P2S rechts ist fertig. Bitte die Druckplatte abräumen. Noch 3 Drucke offen.' });
+  a.clearance_check = 'pending:run-a:1';
+  assert.equal((await tick())[0].result, 'clearance-checked');
+  assert.equal(a.clearance_check, 'checked:run-a:1');
+  assert.equal(a.clear_since, null);
+  assert.equal(a.phase, 'watching');
+  assert.equal(a.remaining_runs, 3);
+  assert.equal((await tick())[0].result, 'waiting');
   Object.assign(a, { phase: 'printing', remaining_runs: 1, last_run_id: 'run-b' }); await tick();
   outcome = 'rejected'; await tick(); assert.equal(a.clearance_notice_revision, 1);
   outcome = 'ok'; await tick(); await tick(); assert.equal(messages.length, 3); assert.match(messages[2].text, /Noch 1 Druck offen/);
@@ -825,4 +838,33 @@ test('a completed series run notifies the Telegram topic once while waiting for 
   Object.assign(a, { phase: 'printing', last_run_id: 'run-d' }); await tick(); a.revision++; await tick();
   Object.assign(a, { phase: 'printing', remaining_runs: 0 }); await tick(); assert.equal(a.mode, 'off');
   assert.equal(messages.length, 4);
+});
+
+test('Telegram accepts clearance only from its authenticated bot button inside the workshop topic', async () => {
+  const token = '123:test-token', run = randomUUID(), data = `clear:${run}:4`;
+  const secret = createHmac('sha256', token).update('konglodigital/printer-clearance/webhook-v1').digest('hex');
+  const callback = { id: 'query', data, from: { is_bot: false }, message: { from: { id: 123 }, chat: { id: -100123 },
+    message_id: 500, message_thread_id: 21, text: 'P2S ist fertig.', reply_markup: { inline_keyboard: [[{ callback_data: data }]] } } };
+  let queued = 0, edits = 0;
+  const route = compile('src/app/api/telegram/printer-clearance/route.ts', {
+    'node:crypto': { createHmac, timingSafeEqual },
+    '@/lib/printer-automation/print-monitor': { telegramConfig: async () => ({ token, chatId: '-100123', threadId: 21 }),
+      printerTelegramKeyboard: () => ({ inline_keyboard: [[{ text: 'Konglodigital', url: 'https://digital.konglomerat.org/printers/automation' }]] }) },
+    '@/lib/printer-automation/templates': { readLimitedBody: async body => Buffer.from(await new Response(body).arrayBuffer()) },
+    '@/lib/supabase/admin': { createSupabaseAdminClient: () => ({ rpc: async (method, args) => {
+      assert.equal(method, 'request_printer_clearance_check'); assert.equal(args.p_run, run); assert.equal(args.p_revision, 4);
+      return { data: ++queued === 1 };
+    } }) },
+  }, { Response, fetch: async (url, opts) => { edits++; assert.match(url, /editMessageText$/);
+    const msg = JSON.parse(opts.body); assert.match(msg.text, /Abräumen bestätigt/);
+    assert.equal(msg.reply_markup.inline_keyboard[0][0].text, 'Konglodigital'); return new Response(); } });
+  const call = (q, header = secret) => route.POST(new Request('https://localhost/test', { method: 'POST',
+    headers: { 'x-telegram-bot-api-secret-token': header }, body: JSON.stringify({ callback_query: q }) }));
+  assert.equal((await call(callback, 'wrong')).status, 403);
+  for (const patch of [{ chat: { id: 8 } }, { message_thread_id: 5 }, { from: { id: 1 } }, { reply_markup: {} }]) {
+    await call({ ...callback, message: { ...callback.message, ...patch } });
+  }
+  assert.equal(queued, 0);
+  assert.match((await (await call(callback)).json()).text, /Abräumen bestätigt/);
+  assert.match((await (await call(callback)).json()).text, /Schon bestätigt/); assert.equal(edits, 1);
 });

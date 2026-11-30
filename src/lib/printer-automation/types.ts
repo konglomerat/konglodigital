@@ -54,6 +54,7 @@ export type Automation = {
   mode: "off" | "observe" | "armed";
   phase: "watching" | "awaiting_start" | "printing" | "blocked";
   series_paused?: boolean;
+  clearance_check?: string | null;
   clearance_notice_revision?: number | null;
   remaining_runs: number;
   authorized_by: string | null;

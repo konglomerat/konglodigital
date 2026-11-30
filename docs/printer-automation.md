@@ -476,3 +476,11 @@ Verzeichnis. In Produktion leitet `konglo-printer-bridge.socket` über
 Der Bearer-Token gilt auch für diesen Transport. Der Worker läuft im selben
 Compose-Projekt unter `/srv/konglo-printer`. Der separate Datenspeicher für
 Fotos und Entwürfe liegt dort im Unterverzeichnis `data`.
+
+### Telegram-Button für die Abräumkontrolle
+
+Der Bot sendet Callback-Updates an `https://digital.konglomerat.org/api/telegram/printer-clearance`.
+Bei der Registrierung mit `setWebhook` wird `allowed_updates` auf `["callback_query"]` gesetzt.
+Der `secret_token` ist der hexadezimale HMAC-SHA256 von `konglodigital/printer-clearance/webhook-v1` mit dem Bot-Token als Schlüssel. Bei einem Bot-Tokenwechsel den Webhook mit dem neu berechneten Wert registrieren.
+
+Eine Bestätigung aus dem eingerichteten Gruppenthema fordert beim Worker ein frisches Kamerabild für den abgeschlossenen Seriendruck an. Das Prüfergebnis ist beim Kamerabild auf Konglodigital sichtbar. Der automatische Folgestart durchläuft anschließend die regulären Leerlauf-, Bild- und Materialprüfungen.

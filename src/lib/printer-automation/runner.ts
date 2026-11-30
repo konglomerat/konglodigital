@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { fetchPrintersFromCloud } from "@/lib/bambu-cloud";
 import type { BambuPrinter } from "@/lib/bambu";
 import { can } from "@/lib/access/access";
@@ -7,7 +7,8 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { capturePrinterImage, dispatchPrint, getBridgeHealth } from "./bridge";
 import { confirmClearBed, isFreshIdle, isFreshPrinterState, normalizePrinterModel, observeIdle } from "./decision";
 import { notifySeriesClearance } from "./print-monitor";
-import { inspectPrinterBed } from "./vision";
+import { savePhotoBedCheck } from "./local-state";
+import { inspectPrinterBed, printerBedVisionModel } from "./vision";
 import { AUTOMATION_BUCKET, MAX_IMAGE_AGE_MS, type Automation, type PrintTemplate } from "./types";
 
 import { DEFAULT_MATERIAL, parseMaterialRequirement, selectMaterial } from "./material";
@@ -25,7 +26,7 @@ async function deliverClearanceNotice(db: ReturnType<typeof createSupabaseAdminC
     .eq("clearance_notice_revision", automation.revision).select("remaining_runs").maybeSingle();
   if (error) throw error;
   if (!data) return;
-  const delivery = await notifySeriesClearance(name, data.remaining_runs);
+  const delivery = await notifySeriesClearance(name, data.remaining_runs, automation.last_run_id, automation.revision);
   if (delivery === "rejected") {
     const { error: retryError } = await db.from("printer_automations").update({ clearance_notice_revision: automation.revision })
       .eq("printer_id", automation.printer_id).eq("revision", automation.revision).eq("last_run_id", automation.last_run_id)
@@ -106,6 +107,20 @@ export async function runAutomationTick() {
         });
       }
       const idle = observeIdle(automation, printer, now);
+      const checkKey = `${automation.last_run_id}:${automation.revision}`;
+      if (automation.clearance_check === `pending:${checkKey}` && printer?.status === "idle" && isFreshPrinterState(printer, now)) {
+        const image = await capturePrinterImage(printerId);
+        const verdict = await inspectPrinterBed(image.jpeg);
+        const saved = await save({ clearance_check: `checked:${checkKey}`, idle_since: idle.idleSince,
+          last_observed_at: idle.idleSince ? printer.statusObservedAt! : null, clear_since: null,
+          last_image_at: image.capturedAt, last_image_hash: image.hash, last_verdict: verdict,
+          last_message: `Kameraprüfung nach dem Abräumen: ${verdict.reason}` });
+        if (saved) await savePhotoBedCheck(printerId, {
+          imageHash: createHash("sha256").update(image.jpeg).digest("hex"), capturedAt: image.capturedAt,
+          checkedAt: new Date().toISOString(), model: printerBedVisionModel(), verdict,
+        }).catch(() => {});
+        return { printerId, result: "clearance-checked" };
+      }
       if (!idle.ready) {
         await save({ idle_since: idle.idleSince, last_observed_at: isFreshIdle(printer, now) ? printer!.statusObservedAt! : null,
           clear_since: null, last_verdict: null,

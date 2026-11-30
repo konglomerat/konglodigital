@@ -35,7 +35,7 @@ export async function monitorState(): Promise<State> {
 }
 
 type TelegramConfig = { token: string; chatId: string; threadId: number };
-async function telegramConfig(): Promise<TelegramConfig | null> {
+export async function telegramConfig(): Promise<TelegramConfig | null> {
   let config = { token: process.env.PRINTER_TELEGRAM_BOT_TOKEN, chatId: process.env.PRINTER_TELEGRAM_CHAT_ID,
     threadId: Number(process.env.PRINTER_TELEGRAM_THREAD_ID) };
   if (!config.token) {
@@ -46,13 +46,18 @@ async function telegramConfig(): Promise<TelegramConfig | null> {
   return { token: config.token, chatId: String(config.chatId), threadId: config.threadId };
 }
 
-async function sendTopicText(text: string): Promise<"sent" | "rejected" | "unknown"> {
+export function printerTelegramKeyboard(callback?: string) {
+  const link = { text: "Konglodigital", url: "https://digital.konglomerat.org/printers/automation" };
+  return { inline_keyboard: [callback ? [{ text: "Drucker geleert", callback_data: callback }, link] : [link]] };
+}
+
+async function sendTopicText(text: string, callback?: string): Promise<"sent" | "rejected" | "unknown"> {
   const config = await telegramConfig().catch(() => null);
   if (!config) return "rejected";
   try {
     const response = await fetch(`https://api.telegram.org/bot${config.token}/sendMessage`, {
       method: "POST", headers: { "Content-Type": "application/json" }, redirect: "error",
-      body: JSON.stringify({ chat_id: config.chatId, message_thread_id: config.threadId, text }),
+      body: JSON.stringify({ chat_id: config.chatId, message_thread_id: config.threadId, text, reply_markup: printerTelegramKeyboard(callback) }),
       signal: AbortSignal.timeout(15_000),
     });
     const body = await response.json();
@@ -62,9 +67,9 @@ async function sendTopicText(text: string): Promise<"sent" | "rejected" | "unkno
   return "unknown";
 }
 
-export function notifySeriesClearance(printerName: string, remaining: number) {
+export function notifySeriesClearance(printerName: string, remaining: number, runId: string, revision: number) {
   const count = remaining === 1 ? "1 Druck offen" : `${remaining} Drucke offen`;
-  return sendTopicText(`${printerName} ist fertig. Bitte die Druckplatte abräumen. Noch ${count}.`);
+  return sendTopicText(`${printerName} ist fertig. Bitte die Druckplatte abräumen. Noch ${count}.`, `clear:${runId}:${revision}`);
 }
 
 export async function notifyPrinterEmptied(printerName: string | null) {
@@ -94,6 +99,7 @@ async function deliverAlerts() {
     const data = new FormData();
     data.set("chat_id", config.chatId);
     data.set("message_thread_id", String(config.threadId));
+    data.set("reply_markup", JSON.stringify(printerTelegramKeyboard()));
     if (alert.jpeg) {
       data.set("caption", alert.caption);
       data.set("photo", new Blob([new Uint8Array(Buffer.from(alert.jpeg, "base64"))], { type: "image/jpeg" }), "druckfehler.jpg");

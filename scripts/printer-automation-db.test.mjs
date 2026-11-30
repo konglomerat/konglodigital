@@ -30,6 +30,9 @@ test('database enforces private storage, exclusive leases and exactly one durabl
     sql(readFileSync(new URL('../supabase/migrations/20261024150000_printer_automation.sql', import.meta.url), 'utf8'));
     sql(readFileSync(new URL('../supabase/migrations/20261024190000_printer_material.sql', import.meta.url), 'utf8'));
     sql(readFileSync(new URL('../supabase/migrations/20261130193000_printer_series_pause.sql', import.meta.url), 'utf8'));
+    for (const migration of ['20261130200000_printer_clearance_notice', '20261130203000_telegram_clearance_check']) {
+      sql(readFileSync(new URL(`../supabase/migrations/${migration}.sql`, import.meta.url), 'utf8'));
+    }
     const user = '11111111-1111-1111-1111-111111111111';
     const template = '22222222-2222-2222-2222-222222222222';
     const tokenA = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
@@ -68,6 +71,18 @@ test('database enforces private storage, exclusive leases and exactly one durabl
     sql('update public.printer_automations set lease_token=null, lease_until=null');
     assert.equal(sql(`select public.claim_printer_automation('printer','${tokenA}')->>'phase'`), 'awaiting_start');
     assert.throws(() => configure('armed'));
+    const requestCheck = rev => sql(`select public.request_printer_clearance_check('${runA}',${rev})`);
+    assert.equal(requestCheck(revision), 'f');
+    sql(`update public.printer_automations set phase='watching'; update public.printer_automation_runs set state='completed'`);
+    assert.equal(requestCheck(revision), 'f', 'paused series');
+    assert.equal(pause(false), 't');
+    assert.equal(requestCheck(99), 'f');
+    sql(`select public.claim_printer_automation('printer','${tokenA}')`);
+    assert.equal(requestCheck(revision), 't');
+    assert.equal(sql('select lease_token from public.printer_automations'), '');
+    assert.equal(requestCheck(revision), 'f', 'repeat callback');
+    assert.equal(sql('select remaining_runs from public.printer_automations'), '1');
+    assert.throws(() => sql(`set role authenticated; select public.request_printer_clearance_check('${runA}',1)`));
     configure('off'); configure('armed', true);
     assert.equal(sql('select series_paused from public.printer_automations'), 'f');
     assert.equal(reserve(), 'f', 'configuration revision invalidates old worker');
