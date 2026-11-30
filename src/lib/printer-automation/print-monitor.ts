@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
-import { fetchPrintersFromCloud } from "@/lib/bambu-cloud";
+import { fetchPrinterHistoryJob, fetchPrintersFromCloud } from "@/lib/bambu-cloud";
 import type { BambuPrinter } from "@/lib/bambu";
 import { usesNativeDetection } from "./native-detection";
 import { createOpenAIClient } from "@/lib/openai";
@@ -90,6 +90,38 @@ export async function monitorSummary() {
   return { lastTick: state.completedAt ?? null, telegramConfigured: Boolean(config), pending: pending.length, checks: state.printers, active: state.active };
 }
 
+// Private, one-off subscriptions are keyed by the Bambu task ID, independent of the series counter.
+async function processCompletionPhotos(printers: BambuPrinter[]) {
+  const dir = directory();
+  const names = (await fs.readdir(dir)).filter(n => /^completion-(?:watch|ready)-[1-9]\d{0,23}\.json$/.test(n));
+  for (const name of names) {
+    try {
+      const taskId = name.split("-")[2].slice(0, -5);
+      const file = path.join(dir, name);
+      const ready = path.join(dir, `completion-ready-${taskId}.json`);
+      const alert = path.join(dir, `alarm-completion-${taskId}.json`);
+      const request = JSON.parse(await fs.readFile(file, "utf8"));
+      if (file !== ready) {
+        const printer = printers.find(p => p.id === request.printerId);
+        if (printer?.jobId === taskId && isFreshPrinterState(printer, Date.now())) continue;
+        if (printer?.finishedJobId !== taskId || !isFreshPrinterState(printer, Date.now())) {
+          const job = await fetchPrinterHistoryJob(request.printerId, taskId);
+          if (!job || job.title !== request.jobName || job.status !== "2" || !job.endTime) continue;
+        }
+        // Persist completion before camera I/O, which may have to retry on a subsequent tick.
+        await fs.rename(file, ready);
+      }
+      if (!request.jpeg) {
+        const frame = await capturePrinterImage(request.printerId);
+        const time = new Date(frame.capturedAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin" });
+        await writeJson(ready, { caption: `${request.caption}\nKamerabild vom ${time}`, jpeg: frame.jpeg.toString("base64") } satisfies Alert);
+      }
+      // Move the prepared photo directly into the existing Telegram outbox.
+      await fs.rename(ready, alert);
+    } catch { console.warn("Completion photo pending", name); }
+  }
+}
+
 async function deliverAlerts() {
   const config = await telegramConfig();
   if (!config) return;
@@ -102,7 +134,7 @@ async function deliverAlerts() {
     data.set("reply_markup", JSON.stringify(printerTelegramKeyboard()));
     if (alert.jpeg) {
       data.set("caption", alert.caption);
-      data.set("photo", new Blob([new Uint8Array(Buffer.from(alert.jpeg, "base64"))], { type: "image/jpeg" }), "druckfehler.jpg");
+      data.set("photo", new Blob([new Uint8Array(Buffer.from(alert.jpeg, "base64"))], { type: "image/jpeg" }), "druckkamera.jpg");
     } else data.set("text", alert.caption);
     const response = await fetch(`https://api.telegram.org/bot${config.token}/${alert.jpeg ? "sendPhoto" : "sendMessage"}`, {
       method: "POST", body: data, redirect: "error", signal: AbortSignal.timeout(15_000),
@@ -177,6 +209,7 @@ async function tick() {
   const cameraDue = Date.now() - state.startedAt >= interval;
   if (cameraDue || Date.now() - (state.nativeCheckedAt ?? 0) >= 60_000) {
     const printers = await fetchPrintersFromCloud();
+    await processCompletionPhotos(printers);
     const now = Date.now();
     const active = printers.filter(p => isFreshPrinterState(p, now) && p.status === "printing");
     if (cameraDue) state.startedAt = now;

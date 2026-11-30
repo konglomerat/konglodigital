@@ -664,6 +664,40 @@ test('prepared choices keep model-specific plate images and verify the slicer pr
   await assert.rejects(registry.resolveTemplate(choices[0].id, { ...target, model: 'P1S' }, 'user'), /geslicet/);
 });
 
+test('a one-off completion photo waits for its own finished task and retries the camera after the printer goes idle', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'print-completion-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'druckueberwachung');
+  await fs.mkdir(dir);
+  await fs.writeFile(path.join(dir, 'completion-watch-123.json'), JSON.stringify({
+    printerId: printer.id, jobName: 'expected', caption: 'H2D · 15 Batteriefächer fertig.',
+  }));
+  let finishedJobId = '456', captures = 0, deliveries = 0, history = 0;
+  const monitor = compile('src/lib/printer-automation/print-monitor.ts', {
+    './native-detection': native, 'node:fs/promises': { default: fs }, 'node:path': { default: path }, 'node:crypto': { randomUUID },
+    'node:timers/promises': {}, '@/lib/openai': {}, './vision': {}, './decision': decisions,
+    '@/lib/bambu-cloud': {
+      fetchPrintersFromCloud: async () => [{ ...printer, model: 'H2D', statusObservedAt: new Date().toISOString(), finishedJobId }],
+      fetchPrinterHistoryJob: async () => { history++; return { title: 'expected', status: '4' }; },
+    },
+    './bridge': { capturePrinterImage: async id => { assert.equal(id, printer.id); if (++captures === 1) throw Error('offline');
+      return { capturedAt: new Date().toISOString(), jpeg: Buffer.from('after completion') }; } },
+  }, { process: { env: { PRINTER_AUTOMATION_DATA_DIR: root, PRINTER_TELEGRAM_BOT_TOKEN: 'test',
+    PRINTER_TELEGRAM_CHAT_ID: '-1001234', PRINTER_TELEGRAM_THREAD_ID: '42' } }, FormData, Blob, fetch: async (url, { body }) => {
+    assert.ok(url.endsWith('/sendPhoto')); assert.equal(body.get('message_thread_id'), '42');
+    assert.match(body.get('caption'), /15 Batteriefächer/); assert.equal(await body.get('photo').text(), 'after completion');
+    deliveries++; return { ok: true, json: async () => ({ ok: true }) };
+  } });
+  async function tick() {
+    await fs.rm(path.join(dir, 'status.json'), { force: true });
+    await monitor.monitorTick();
+  }
+  await tick(); assert.equal(captures, 0);
+  finishedJobId = '123'; await tick(); assert.equal(captures, 1); assert.equal(deliveries, 0);
+  finishedJobId = undefined; await tick(); await tick();
+  assert.equal(history, 1); assert.equal(captures, 2); assert.equal(deliveries, 1);
+});
+
 test('camera monitor checks only live prints and retries the matching Telegram photo without repeating a continuous incident', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'print-monitor-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));

@@ -1335,6 +1335,10 @@ export const fetchPrintersFromCloud = async ({ includeJobImages = false } = {}):
       serial: device.serial,
       status,
       progress,
+      finishedJobId: status === "idle" && ["FINISH", "FINISHED", "SUCCESS", "COMPLETE", "COMPLETED"].includes(freshPushStatus?.gcode_state?.toUpperCase() ?? "")
+        && Number(freshPushStatus?.mc_percent) === 100
+        ? [freshPushStatus?.subtask_id, freshPushStatus?.task_id].map(id => String(id ?? "")).find(id => /^[1-9]\d*$/.test(id))
+        : undefined,
       jobId: hasActiveJob ? [pushStatus?.subtask_id, pushStatus?.task_id, printStatus?.task_id]
         .map(value => String(value ?? "")).find(value => /^[1-9]\d*$/.test(value)) : undefined,
       jobName: hasActiveJob && jobName ? jobName : undefined,
