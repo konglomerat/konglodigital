@@ -251,7 +251,7 @@ export default function PositionsTab({
           const amount = positionAmount(detail.type, toTotalsPosition(draft));
           const werkbereich = costCenterLabel(draft.costCenter2);
           const meta = [
-            isInvoice
+            isInvoice || detail.type === "offer"
               ? `${draft.quantity || "0"} ${draft.unit} × ${draft.unitAmount || "0,00"} €`.replace(/\s+/g, " ")
               : null,
             werkbereich,

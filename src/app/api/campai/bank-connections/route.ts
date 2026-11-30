@@ -9,6 +9,10 @@ type BankConnectionOption = {
   value: string;
   label: string;
   account?: string;
+  /** Für die Rechnungsvorschau — steht auch so auf der Rechnung. */
+  iban?: string;
+  bic?: string;
+  bankName?: string;
 };
 
 type CashAccountListResponse = {
@@ -34,6 +38,7 @@ type CashAccountResponse = {
   account?: number;
   ownerName?: string;
   iban?: string;
+  bic?: string;
   bankName?: string;
   archivedAt?: string | null;
   source?: string;
@@ -85,6 +90,9 @@ const toOption = (
       typeof item.account === "number" && Number.isFinite(item.account)
         ? String(item.account)
         : undefined,
+    iban: normalizeText(item.iban) ?? undefined,
+    bic: normalizeText(item.bic) ?? undefined,
+    bankName: normalizeText(item.bankName) ?? undefined,
   };
 };
 

@@ -29,12 +29,12 @@ const BOOKING_GROUPS = [
     ],
   },
   {
-    label: "Rechnungen",
+    label: "Rechnungen und Angebote",
     links: [
       {
         href: "/receipts/invoice",
-        label: "Rechnung erstellen",
-        description: "Neue Rechnung direkt anlegen",
+        label: "Rechnung/Angebot erstellen",
+        description: "Neue Rechnung oder neues Angebot anlegen",
       },
       {
         href: "/receipts/pretix-import",

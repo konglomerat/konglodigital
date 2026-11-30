@@ -43,7 +43,10 @@ export default function FileTab({
   // Rechnungs-PDFs erzeugt Campai selbst, nur hochgeladene Belege sind tauschbar.
   const replaceable =
     detail.editable && (detail.type === "expense" || detail.type === "revenue");
-  const hasFile = Boolean(detail.receiptFileName) || detail.type === "invoice";
+  const hasFile =
+    Boolean(detail.receiptFileName) ||
+    detail.type === "invoice" ||
+    detail.type === "offer";
   const downloadUrl = `/api/campai/balance/receipts/${detail.id}/download`;
 
   const setSelected = (next: File[]) => {

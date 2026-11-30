@@ -53,6 +53,8 @@ export type ReceiptDetail = {
   positions: ReceiptPositionDetail[];
   isCashLinked: boolean;
   hasPayments: boolean;
+  /** Nur Angebote — sie haben keinen Zahlungsstatus. */
+  offerStatus: string | null;
   canceledAt: string | null;
   canceledReason: string | null;
   receiptFileName: string | null;
@@ -77,6 +79,12 @@ export const PAYMENT_STATUS_LABELS: Record<string, string> = {
   unpaid: "unbezahlt",
   partial: "teilweise bezahlt",
   paid: "bezahlt",
+};
+
+export const OFFER_STATUS_LABELS: Record<string, string> = {
+  open: "offen",
+  accepted: "angenommen",
+  rejected: "abgelehnt",
 };
 
 export const formatCents = (cents: number | null): string => {
@@ -169,6 +177,7 @@ export const normalizeReceipt = (raw: Record<string, unknown>): ReceiptDetail =>
     accountName: toStringOrNull(raw.accountName),
     description: typeof raw.description === "string" ? raw.description : "",
     paymentStatus: toStringOrNull(raw.paymentStatus)?.toLowerCase() ?? null,
+    offerStatus: toStringOrNull(raw.offerStatus)?.toLowerCase() ?? null,
     totalGrossAmount: toNumberOrNull(raw.totalGrossAmount),
     totalAmountLeftToPay: toNumberOrNull(raw.totalAmountLeftToPay),
     isNet: Boolean(raw.isNet),

@@ -17,6 +17,7 @@ import ReceiptTagField, {
 } from "../ReceiptTagField";
 
 import {
+  OFFER_STATUS_LABELS,
   PAYMENT_STATUS_LABELS,
   TYPE_LABELS,
   formatDate,
@@ -38,6 +39,10 @@ type DetailsTabProps = {
 export const paymentStatusLabel = (detail: ReceiptDetail): string =>
   detail.canceledAt
     ? "storniert"
+    : detail.type === "offer"
+      ? detail.offerStatus
+        ? (OFFER_STATUS_LABELS[detail.offerStatus] ?? detail.offerStatus)
+        : "—"
     : detail.paymentStatus
       ? (PAYMENT_STATUS_LABELS[detail.paymentStatus] ?? detail.paymentStatus)
       : "—";
@@ -45,6 +50,12 @@ export const paymentStatusLabel = (detail: ReceiptDetail): string =>
 export const paymentStatusTone = (detail: ReceiptDetail) =>
   detail.canceledAt
     ? ("neutral" as const)
+    : detail.type === "offer"
+      ? detail.offerStatus === "accepted"
+        ? ("gebucht" as const)
+        : detail.offerStatus === "open"
+          ? ("offen" as const)
+          : ("neutral" as const)
     : detail.paymentStatus === "paid"
       ? ("gebucht" as const)
       : detail.paymentStatus === "partial"
@@ -502,7 +513,11 @@ function ZahlungSection({
       ) : (
         <ReadGrid>
           <ReadRow label="Belegdatum" value={formatDate(detail.receiptDate)} mono />
-          <ReadRow label="Fällig am" value={formatDate(detail.dueDate)} mono />
+          <ReadRow
+            label={detail.type === "offer" ? "Gültig bis" : "Fällig am"}
+            value={formatDate(detail.dueDate)}
+            mono
+          />
           <ReadRow
             label="Status"
             value={
@@ -511,11 +526,13 @@ function ZahlungSection({
               </Badge>
             }
           />
-          <ReadRow
-            label="Bezahlt am"
-            value={detail.paidAt ? formatDate(detail.paidAt) : null}
-            mono
-          />
+          {detail.type !== "offer" ? (
+            <ReadRow
+              label="Bezahlt am"
+              value={detail.paidAt ? formatDate(detail.paidAt) : null}
+              mono
+            />
+          ) : null}
           <ReadRow label="Gegenkonto" value={gegenkonto} mono />
           <ReadRow label="Netto/Brutto" value={detail.isNet ? "Netto" : "Brutto"} />
         </ReadGrid>

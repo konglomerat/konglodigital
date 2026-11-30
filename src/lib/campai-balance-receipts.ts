@@ -42,6 +42,9 @@ export type CampaiBalanceReceipt = {
   totalGrossAmount: number | null;
   type: string | null;
   paymentStatus: string | null;
+  /** Nur Angebote: open, accepted oder rejected. Sie haben keinen
+   *  Zahlungsstatus und kein Zahlungsdatum. */
+  offerStatus: string | null;
   paymentAccounts: number[];
   paymentAccountNames: string[];
   tags: string[];
@@ -68,6 +71,7 @@ type RawReceipt = {
   totalGrossAmount?: number | null;
   type?: string | null;
   paymentStatus?: string | null;
+  offerStatus?: string | null;
   draft?: boolean | null;
   canceledAt?: string | null;
   payments?: Array<{
@@ -160,6 +164,7 @@ const normalizeReceipt = (raw: RawReceipt): CampaiBalanceReceipt | null => {
     totalGrossAmount: toNumberOrNull(raw.totalGrossAmount),
     type: toStringOrNull(raw.type),
     paymentStatus: toStringOrNull(raw.paymentStatus),
+    offerStatus: toStringOrNull(raw.offerStatus),
     paymentAccounts,
     paymentAccountNames: [],
     tags,
@@ -412,6 +417,7 @@ const normalizeCashRegisterPosting = (
         ? "revenue"
         : "expense",
     paymentStatus: isOpeningBalance ? null : "paid",
+    offerStatus: null,
     paymentAccounts: [cashAccount],
     paymentAccountNames: [],
     tags: [],

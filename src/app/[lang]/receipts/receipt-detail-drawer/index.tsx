@@ -283,12 +283,18 @@ function ReceiptPanel({
           {detail ? (
             <>
               <div className="grid grid-cols-3 divide-x-[0.5px] divide-border bg-primary-soft">
-                <SummaryCell label="Offen">
+                <SummaryCell label={detail.type === "offer" ? "Betrag" : "Offen"}>
                   <span className="font-[family-name:var(--font-num)] text-[18px] font-bold leading-6">
-                    {formatCents(detail.totalAmountLeftToPay)}
+                    {formatCents(
+                      detail.type === "offer"
+                        ? detail.totalGrossAmount
+                        : detail.totalAmountLeftToPay,
+                    )}
                   </span>
                 </SummaryCell>
-                <SummaryCell label="Fällig">
+                <SummaryCell
+                  label={detail.type === "offer" ? "Gültig bis" : "Fällig"}
+                >
                   <span className="knglmrt-num leading-6">{formatDate(detail.dueDate)}</span>
                 </SummaryCell>
                 <SummaryCell label="Status">

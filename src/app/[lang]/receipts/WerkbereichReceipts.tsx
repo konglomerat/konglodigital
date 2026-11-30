@@ -104,7 +104,7 @@ type ColumnKey =
 type PaymentStatusTone = "paid" | "partial" | "unpaid" | "default";
 type SortKey = "paidAt" | "receiptDate" | "createdAt" | "income" | "expense";
 type SortDirection = "asc" | "desc";
-type KindFilter = "all" | "income" | "expense" | "open";
+type KindFilter = "all" | "income" | "expense" | "open" | "offer";
 type GroupBy = "none" | "project" | "tag";
 type SearchScope =
   | "all"
@@ -173,6 +173,7 @@ const KIND_FILTER_OPTIONS: { value: KindFilter; label: string }[] = [
   { value: "income", label: "Einnahmen" },
   { value: "expense", label: "Ausgaben" },
   { value: "open", label: "Offen" },
+  { value: "offer", label: "Angebote" },
 ];
 
 const SEARCH_SCOPE_OPTIONS: { value: SearchScope; label: string }[] = [
@@ -202,7 +203,11 @@ const FILTERS_NARROW_POPOVER_CLASS_NAME =
 
 const INCOME_TYPES = new Set(["revenue", "invoice", "donation", "deposit"]);
 const EXPENSE_TYPES = new Set(["expense"]);
-const EXCLUDED_TYPES = new Set(["offer"]);
+// Angebote sind keine Buchungen: Sie stehen nur unter der Art „Angebote“ und
+// zählen in keiner Summe der anderen Ansichten.
+const OFFER_TYPE = "offer";
+const isOffer = (receipt: CampaiBalanceReceipt): boolean =>
+  receipt.type === OFFER_TYPE;
 const OPEN_PAYMENT_STATUSES = new Set(["unpaid", "partial"]);
 
 const TYPE_LABELS: Record<string, string> = {
@@ -213,11 +218,14 @@ const TYPE_LABELS: Record<string, string> = {
   donation: "Spende",
   confirmation: "Bestätigung",
   refund: "Rückerstattung",
+  [OFFER_TYPE]: "Angebot",
   [OPENING_BALANCE_TYPE]: "Eröffnungsbestand Barkasse",
 };
 
 const OPENING_BALANCE_HINT =
   "Eröffnungsbestand der Barkasse — nicht in den Einnahmen enthalten, steckt schon im Kassenbestand";
+
+const OFFER_HINT = "Angebot — zählt nicht zu den Einnahmen";
 
 const CASH_REGISTER_TYPE_LABEL = "Kassenbuchung";
 
@@ -225,6 +233,12 @@ const PAYMENT_STATUS_LABELS: Record<string, string> = {
   unpaid: "Offen",
   partial: "Teilweise bezahlt",
   paid: "Bezahlt",
+};
+
+const OFFER_STATUS_LABELS: Record<string, string> = {
+  open: "Offen",
+  accepted: "Angenommen",
+  rejected: "Abgelehnt",
 };
 
 const COST_CENTER1_SHORT_LABELS: Record<string, string> = {
@@ -377,13 +391,15 @@ const normalizePaymentStatusTone = (
   return "default";
 };
 
-const getPaymentStatusLabel = (status: string | null): string | null => {
+/** Zahlungsstatus, bei Angeboten der Angebotsstatus. */
+const getStatusLabel = (receipt: CampaiBalanceReceipt): string | null => {
+  const status = isOffer(receipt) ? receipt.offerStatus : receipt.paymentStatus;
   if (!status) {
     return null;
   }
 
-  const normalized = status.trim().toLowerCase();
-  return PAYMENT_STATUS_LABELS[normalized] ?? status;
+  const labels = isOffer(receipt) ? OFFER_STATUS_LABELS : PAYMENT_STATUS_LABELS;
+  return labels[status.trim().toLowerCase()] ?? status;
 };
 
 // Die Tint-Stufen der Palette: bezahlt kühl, offen pink, teilweise gelb.
@@ -392,6 +408,22 @@ const PAYMENT_STATUS_CHIP_CLASS_NAMES: Record<PaymentStatusTone, string> = {
   unpaid: "bg-[var(--knglmrt-pink-30)]",
   partial: "bg-warning-soft",
   default: "bg-muted",
+};
+
+const getStatusChipClassName = (receipt: CampaiBalanceReceipt): string => {
+  if (!isOffer(receipt)) {
+    return PAYMENT_STATUS_CHIP_CLASS_NAMES[
+      normalizePaymentStatusTone(receipt.paymentStatus)
+    ];
+  }
+  switch (receipt.offerStatus) {
+    case "open":
+      return PAYMENT_STATUS_CHIP_CLASS_NAMES.unpaid;
+    case "accepted":
+      return PAYMENT_STATUS_CHIP_CLASS_NAMES.paid;
+    default:
+      return PAYMENT_STATUS_CHIP_CLASS_NAMES.default;
+  }
 };
 
 const isOpenReceipt = (receipt: CampaiBalanceReceipt): boolean =>
@@ -523,6 +555,30 @@ const DEFAULT_COLUMN_ORDER = TABLE_COLUMNS.map((column) => column.key);
 const TABLE_COLUMN_MAP = new Map<ColumnKey, TableColumn>(
   TABLE_COLUMNS.map((column) => [column.key, column]),
 );
+
+// Zahlungsspalten sind bei Angeboten immer leer. Statt des Zahlungsdatums
+// steht ihr Datum vorn, und der Betrag heißt nicht „Einnahmen“.
+const OFFER_HIDDEN_COLUMNS = new Set<ColumnKey>([
+  "paidAt",
+  "Ausgaben",
+  "paymentAccounts",
+  "type",
+]);
+
+const toOfferColumns = (columns: TableColumn[]): TableColumn[] => {
+  const dateColumn = TABLE_COLUMN_MAP.get("receiptDate");
+  const replacesPaidAt =
+    dateColumn && columns.some((column) => column.key === "paidAt");
+
+  const offerColumns = columns.flatMap((column) => {
+    if (replacesPaidAt && column.key === "paidAt") return [dateColumn];
+    if (replacesPaidAt && column.key === "receiptDate") return [];
+    if (OFFER_HIDDEN_COLUMNS.has(column.key)) return [];
+    return [column.key === "Einnahmen" ? { ...column, label: "Betrag" } : column];
+  });
+  // Sind nur ausgeblendete Spalten gewählt, bleibt die Auswahl, wie sie ist.
+  return offerColumns.length > 0 ? offerColumns : columns;
+};
 
 const sanitizeColumnOrder = (order: string[] | undefined): ColumnKey[] => {
   const validKeys = new Set(DEFAULT_COLUMN_ORDER);
@@ -667,7 +723,10 @@ const getComparableAmountValue = (
   }
 
   if (amountType === "income") {
-    return receipt.type && INCOME_TYPES.has(receipt.type) ? amount : null;
+    return receipt.type &&
+      (INCOME_TYPES.has(receipt.type) || isOffer(receipt))
+      ? amount
+      : null;
   }
 
   if (amountType === "expense") {
@@ -703,6 +762,12 @@ const getPaidDate = (receipt: CampaiBalanceReceipt): string | null => {
   return Number.isNaN(timestamp) ? null : toIsoDate(new Date(timestamp));
 };
 
+/** Datum für den Zeitraumfilter: Zahlungsdatum, bei Angeboten das Belegdatum. */
+const getPeriodDate = (receipt: CampaiBalanceReceipt): string | null =>
+  isOffer(receipt)
+    ? (receipt.receiptDate?.slice(0, 10) ?? null)
+    : getPaidDate(receipt);
+
 const FILTER_SEGMENT_CLASS_NAME = "min-h-0! h-9 py-0";
 
 // Auswahlliste statt Segmenten, wenn die Filterzeile schmal wird.
@@ -725,7 +790,7 @@ function FilterSelect<T extends string>({
       value={value}
       onChange={(event) => onChange(event.target.value as T)}
       className={`w-auto shrink-0 ${className ?? ""}`}
-      selectClassName="h-[38px] py-0 font-bold"
+      selectClassName="h-[38px] py-0! font-bold"
     >
       {options.map((option) => (
         <option key={option.value} value={option.value}>
@@ -940,14 +1005,18 @@ export default function WerkbereichReceipts({
     [costCenterLabelMap, werkbereich],
   );
 
+  // Entweder nur Angebote oder alles andere — nie gemischt.
+  const showOffers = kindFilter === "offer";
+
   const visibleColumns = useMemo(() => {
     const hiddenKeySet = new Set(hiddenColumnKeys);
-
-    return columnOrder
+    const columns = columnOrder
       .filter((key) => !hiddenKeySet.has(key))
       .map((key) => TABLE_COLUMN_MAP.get(key))
       .filter((column): column is TableColumn => Boolean(column));
-  }, [columnOrder, hiddenColumnKeys]);
+
+    return showOffers ? toOfferColumns(columns) : columns;
+  }, [columnOrder, hiddenColumnKeys, showOffers]);
 
   // Der Werkbereich selbst und alle Unterprojekte mit seinen beiden Ziffern —
   // aus dem Muster statt aus der Kostenstellenliste, damit die Belege nicht
@@ -1103,18 +1172,15 @@ export default function WerkbereichReceipts({
   ]);
 
   const visibleReceipts = useMemo(
-    () =>
-      receipts.filter(
-        (receipt) => !(receipt.type && EXCLUDED_TYPES.has(receipt.type)),
-      ),
-    [receipts],
+    () => receipts.filter((receipt) => isOffer(receipt) === showOffers),
+    [receipts, showOffers],
   );
 
   const yearsWithReceipts = useMemo(() => {
     const years = new Set<string>();
 
     for (const receipt of visibleReceipts) {
-      const year = getPaidDate(receipt)?.slice(0, 4);
+      const year = getPeriodDate(receipt)?.slice(0, 4);
       if (year) {
         years.add(year);
       }
@@ -1126,8 +1192,8 @@ export default function WerkbereichReceipts({
   // Belege ohne Zahlungsdatum bleiben in jedem Zeitraum stehen — sie sind offen.
   const receiptsMatchingToolbarFilters = useMemo(() => {
     return visibleReceipts.filter((receipt) => {
-      const paidDate = getPaidDate(receipt);
-      if (paidDate && (paidDate < period.from || paidDate > period.to)) {
+      const periodDate = getPeriodDate(receipt);
+      if (periodDate && (periodDate < period.from || periodDate > period.to)) {
         return false;
       }
 
@@ -1151,7 +1217,9 @@ export default function WerkbereichReceipts({
     const projects = new Map<string, ProjectFilterOption>();
 
     for (const receipt of receiptsMatchingToolbarFilters) {
-      const isIncome = Boolean(receipt.type && INCOME_TYPES.has(receipt.type));
+      const isIncome = Boolean(
+        receipt.type && (INCOME_TYPES.has(receipt.type) || isOffer(receipt)),
+      );
       const isExpense = Boolean(
         receipt.type && EXPENSE_TYPES.has(receipt.type),
       );
@@ -1216,6 +1284,8 @@ export default function WerkbereichReceipts({
   const getSignedAmount = useCallback((receipt: CampaiBalanceReceipt) => {
     const amount = receipt.totalGrossAmount ?? 0;
     if (receipt.type && INCOME_TYPES.has(receipt.type)) return amount;
+    // Nur in der Angebotsansicht, dort gibt es nichts anderes.
+    if (isOffer(receipt)) return amount;
     if (receipt.type && EXPENSE_TYPES.has(receipt.type)) return -amount;
     return 0;
   }, []);
@@ -1339,7 +1409,7 @@ export default function WerkbereichReceipts({
               (option) => getSearchText(receipt, option.value),
             ),
             receipt.type ? (TYPE_LABELS[receipt.type] ?? receipt.type) : "",
-            getPaymentStatusLabel(receipt.paymentStatus) ?? "",
+            getStatusLabel(receipt) ?? "",
           ].join(" ");
       }
     },
@@ -1530,6 +1600,25 @@ export default function WerkbereichReceipts({
       transferSaldo: transfer,
     };
   }, [filteredReceipts, getSignedAmount]);
+
+  const offersTotal = useMemo(
+    () =>
+      showOffers
+        ? filteredReceipts.reduce(
+            (sum, receipt) => sum + (receipt.totalGrossAmount ?? 0),
+            0,
+          )
+        : 0,
+    [filteredReceipts, showOffers],
+  );
+  const getCountNoun = (count: number) =>
+    showOffers
+      ? count === 1
+        ? "Angebot"
+        : "Angebote"
+      : count === 1
+        ? "Buchung"
+        : "Buchungen";
 
   // Projekt oder Suche schränken die Tabelle auf einen Ausschnitt ein.
   const isNarrowed =
@@ -1802,12 +1891,12 @@ export default function WerkbereichReceipts({
             </td>
           );
         case "paymentStatus": {
-          const statusLabel = getPaymentStatusLabel(receipt.paymentStatus);
+          const statusLabel = getStatusLabel(receipt);
           return (
             <td key={cellKey} className={CELL_CLASS_NAME}>
               {statusLabel ? (
                 <span
-                  className={`${CHIP_CLASS_NAME} ${PAYMENT_STATUS_CHIP_CLASS_NAMES[normalizePaymentStatusTone(receipt.paymentStatus)]}`}
+                  className={`${CHIP_CLASS_NAME} ${getStatusChipClassName(receipt)}`}
                   title={statusLabel}
                 >
                   {highlight(statusLabel, "all")}
@@ -1876,9 +1965,9 @@ export default function WerkbereichReceipts({
             </td>
           );
         case "Einnahmen":
-          // Eröffnungsbestand: Betrag sichtbar, aber gedämpft und ohne „+“,
-          // weil er in keiner Summe mitzählt.
-          if (isOpeningBalance && amount !== null) {
+          // Eröffnungsbestand und Angebote: Betrag sichtbar, aber gedämpft
+          // und ohne „+“, weil er nicht zu den Einnahmen zählt.
+          if ((isOpeningBalance || isOffer(receipt)) && amount !== null) {
             return (
               <td
                 key={cellKey}
@@ -1886,9 +1975,11 @@ export default function WerkbereichReceipts({
               >
                 <span
                   className={CELL_TEXT_CLASS_NAME}
-                  title={OPENING_BALANCE_HINT}
+                  title={isOpeningBalance ? OPENING_BALANCE_HINT : OFFER_HINT}
                 >
-                  ({formatCents(amount)})
+                  {isOpeningBalance
+                    ? `(${formatCents(amount)})`
+                    : highlight(formatCents(amount), "amount")}
                 </span>
               </td>
             );
@@ -2136,7 +2227,7 @@ export default function WerkbereichReceipts({
         case "receiptNumber":
           return receipt.receiptNumber;
         case "paymentStatus":
-          return getPaymentStatusLabel(receipt.paymentStatus);
+          return getStatusLabel(receipt);
         case "paidAt":
           return receipt.paidAt;
         case "Sphäre": {
@@ -2158,7 +2249,7 @@ export default function WerkbereichReceipts({
           if (receipt.type === OPENING_BALANCE_TYPE && amount !== null) {
             return `(${formatCents(amount)})`;
           }
-          return isIncome ? amount : null;
+          return isIncome || isOffer(receipt) ? amount : null;
         case "Ausgaben":
           return isExpense && amount !== null ? -amount : null;
         case "paymentAccounts":
@@ -2221,7 +2312,7 @@ export default function WerkbereichReceipts({
         ? `Tags: ${activeTagKeys.map(getTagFilterLabel).join(", ")}`
         : null,
       searchQuery.trim() ? `Suche „${searchQuery.trim()}"` : null,
-      `${sortedReceipts.length} ${sortedReceipts.length === 1 ? "Buchung" : "Buchungen"}`,
+      `${sortedReceipts.length} ${getCountNoun(sortedReceipts.length)}`,
     ].filter(Boolean);
 
     const fileSlug = `${werkbereich.label}-${describePeriod(period)}`
@@ -2236,21 +2327,28 @@ export default function WerkbereichReceipts({
     try {
       await exportTable(
         {
-          fileName: `belege-${fileSlug}`,
-          title: `Belege · ${werkbereich.label}`,
+          fileName: `${showOffers ? "angebote" : "belege"}-${fileSlug}`,
+          title: `${showOffers ? "Angebote" : "Belege"} · ${werkbereich.label}`,
           subtitle: filterLabels.join(" · "),
           columns: exportColumns,
           rows: sortedReceipts.map((receipt) =>
             columns.map((column) => getExportCell(column.key, receipt)),
           ),
-          summary: [
-            ...(showCashRegister && cashRegisterBalance !== null
-              ? [{ label: "Barkasse", value: formatCents(cashRegisterBalance) }]
-              : []),
-            { label: "Einnahmen", value: formatSignedCents(totalIncome) },
-            { label: "Ausgaben", value: formatCents(-totalExpense) },
-            { label: "Guthaben", value: formatCents(availableSaldo) },
-          ],
+          summary: showOffers
+            ? [{ label: "Summe", value: formatCents(offersTotal) }]
+            : [
+                ...(showCashRegister && cashRegisterBalance !== null
+                  ? [
+                      {
+                        label: "Barkasse",
+                        value: formatCents(cashRegisterBalance),
+                      },
+                    ]
+                  : []),
+                { label: "Einnahmen", value: formatSignedCents(totalIncome) },
+                { label: "Ausgaben", value: formatCents(-totalExpense) },
+                { label: "Guthaben", value: formatCents(availableSaldo) },
+              ],
         },
         format,
       );
@@ -2303,7 +2401,7 @@ export default function WerkbereichReceipts({
           Drei-Punkte-Menü in voller Größe; die Filter links stehen in einem
           eigenen Container, der nur den Rest bekommt — klappt die Suche auf,
           rücken sie also zusammen. Ihre Stufen (Container-Queries auf den
-          linken Teil): ≥720px „Art" als Segmente, darunter als Auswahlliste.
+          linken Teil): ≥820px „Art" als Segmente, darunter als Auswahlliste.
           Unter 420px scrollen die Filter seitlich, die Popover hängen dann
           fest unter ihnen, statt abgeschnitten zu werden. */}
       <div className="@container shrink-0">
@@ -2311,7 +2409,7 @@ export default function WerkbereichReceipts({
           <div className="@container min-w-0 flex-1">
             <div className="flex flex-nowrap items-end gap-2 overflow-x-auto @min-[420px]:gap-3 @min-[420px]:overflow-visible">
               <FieldShell as="div" label="Art" className="shrink-0">
-                <div className="hidden @min-[720px]:block">
+                <div className="hidden @min-[820px]:block">
                   <SegmentedControl
                     tone="ink"
                     size="medium"
@@ -2322,7 +2420,7 @@ export default function WerkbereichReceipts({
                   />
                 </div>
                 <FilterSelect
-                  className="@min-[720px]:hidden"
+                  className="@min-[820px]:hidden"
                   label="Art"
                   value={kindFilter}
                   options={KIND_FILTER_OPTIONS}
@@ -2549,7 +2647,9 @@ export default function WerkbereichReceipts({
                       }
 
                       const isVisible = !hiddenColumnKeys.includes(columnKey);
-                      const disableHide = isVisible && visibleColumnCount <= 1;
+                      const disableHide =
+                        isVisible &&
+                        columnOrder.length - hiddenColumnKeys.length <= 1;
 
                       return (
                         <div
@@ -2695,7 +2795,11 @@ export default function WerkbereichReceipts({
                   </span>,
                 )
               : sortedReceipts.length === 0
-                ? renderMessageRow("Keine Belege gefunden.")
+                ? renderMessageRow(
+                    showOffers
+                      ? "Keine Angebote gefunden."
+                      : "Keine Belege gefunden.",
+                  )
                 : receiptGroups
                   ? receiptGroups.map((group) => (
                       <Fragment key={group.key}>
@@ -2708,11 +2812,11 @@ export default function WerkbereichReceipts({
                                 <span className="font-bold">{group.label}</span>
                                 <span className="text-muted-foreground">
                                   {group.count}{" "}
-                                  {group.count === 1 ? "Buchung" : "Buchungen"}
+                                  {getCountNoun(group.count)}
                                 </span>
                               </span>
                               <span className="whitespace-nowrap">
-                                Guthaben{" "}
+                                {showOffers ? "Summe" : "Guthaben"}{" "}
                                 <span
                                   className={`knglmrt-num font-bold! ${group.saldo < 0 ? "text-primary" : ""}`}
                                 >
@@ -2736,8 +2840,23 @@ export default function WerkbereichReceipts({
 
       {/* Ab md hält das Flex-Layout die Leiste unten — sticky würde sie am
           unteren Innenabstand der Shell (40px) festhalten. Der negative
-          Rand zieht sie stattdessen näher an den Rand. */}
-      {showSummary ? (
+          Rand zieht sie stattdessen näher an den Rand. Für Angebote gibt es
+          keinen Saldo, nur ihre Summe. */}
+      {showSummary && showOffers ? (
+        <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-6 gap-y-1 knglmrt-border bg-card px-4 py-3">
+          <span className="text-muted-foreground">
+            {sortedReceipts.length} {getCountNoun(sortedReceipts.length)} ·
+            zählen nicht zum Guthaben
+          </span>
+          <span className="whitespace-nowrap">
+            Summe{" "}
+            <span className="knglmrt-num font-bold!">
+              {formatCents(offersTotal)}
+            </span>
+          </span>
+        </div>
+      ) : null}
+      {showSummary && !showOffers ? (
         <ReceiptsSummaryBar
           count={sortedReceipts.length}
           totalIncome={totalIncome}
