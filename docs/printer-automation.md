@@ -88,7 +88,7 @@ Neuladen erhalten, aber ein flüchtiges Container-Dateisystem wäre ungeeignet.
 Ersetzte Entwurfsdateien bleiben zunächst im privaten Volume; Speicherbereinigung
 und Quoten sind vor größerem Dauerbetrieb noch zu ergänzen.
 
-## Was implementiert ist — und was vor dem Echtbetrieb fehlt
+## Funktionsumfang der Druckautomatik
 
 - Private, unveränderliche `.gcode.3mf`-Vorlagen pro Drucker, inklusive
   Modellprüfung, Plattenauswahl, Prüfsumme und AMS-Zuordnung.
@@ -104,9 +104,9 @@ und Quoten sind vor größerem Dauerbetrieb noch zu ergänzen.
   dauerhafte Startreservierung und Ausführungsprotokoll.
 - Lokaler A1/P1-Kamera-Connector über TLS/6000, inklusive Zertifikat-Pinning,
   Authentifizierung und begrenztem JPEG-Parser.
-- Eine authentifizierte Schnittstelle für einen **signierten Druckadapter**.
-  Ein solcher Adapter ist **noch nicht mitgeliefert**. Ohne ihn verweigert der
-  lokale Dienst Druckstarts; der Echtbetrieb bleibt in der UI gesperrt.
+- Signierter Druckstart für A1 mini, P1S und P2S mit einem Filament und einem
+  Extruder. Der Linux-Dienst nutzt den Bambu-Sender des Druckterminals und
+  gleicht die gewählte Spule und Düse mit einer aktuellen Gerätemeldung ab.
 
 Die vorhandenen Ablauf-Tests verwenden simulierte Drucker und eine isolierte
 PostgreSQL-Datenbank. Ein echter Druck wurde nicht gestartet.
@@ -152,9 +152,7 @@ werden deshalb nicht gleichgesetzt.
 Das ist ein lokal betreibbarer Cloud-Kameradienst, kein validierter 24/7-Betrieb.
 Die lokale Testinstallation benötigt einen laufenden Mac mit Docker Desktop und Internet.
 Für den späteren Serverbetrieb ist unten die Linux-Docker-Bereitstellung beschrieben. Der
-`bambu-jpeg`-Connector bleibt für Rechner im Druckernetz verfügbar. Der signierte
-Druckstart ist weiterhin nicht implementiert; `canStart` und Echtbetrieb bleiben
-ausgeschaltet. Ein fehlgeschlagener Kameratest blockiert den jeweiligen Start.
+`bambu-jpeg`-Connector bleibt für Rechner im Druckernetz verfügbar. Diese lokale Kamera-Testinstallation läuft mit ausgeschaltetem Echtbetrieb. Ein fehlgeschlagener Kameratest blockiert den jeweiligen Start.
 
 ### Lokale Einrichtung am 24.10.2026
 
@@ -286,17 +284,16 @@ H2D/RTSPS ist in diesem ersten lokalen Connector noch nicht implementiert.
 
 ## Anschluss des signierten Druckstarts
 
-Der lokale Dienst nutzt **keine** ungesicherten `liveview.prepare`- oder
-`project_file`-Kommandos als Ersatz für die Firmware-Autorisierung. Der fehlende
-Adapter muss die vom Hersteller unterstützte, authentifizierte Druckanbindung
-der verwendeten Firmware übernehmen und zuerst mit ihr verifiziert werden.
-Die derzeit vorhandene Cloud-Bibliothek in Konglo Digital liefert Statusdaten,
-aber noch keinen geeigneten Drucktransport.
+Der Linux-Container enthält den Bambu-Sender, das zugehörige SDK und den
+Adapter `/app/scripts/printer-bridge/start.py`. Er liest die private,
+regelmäßig erneuerte Sitzung aus `camera.localSdkLoginPath`.
 
-Wenn dieser Adapter vorhanden ist, wird er pro Drucker als `startCommand`
-konfiguriert, z. B. `["/opt/konglo/bambu-signed-adapter"]`. Es ist ein absoluter
-Programmpfad plus feste Argumente, keine Shell-Zeichenkette. Eingaben werden
-ausschließlich als JSON auf stdin übergeben:
+Die Geräteanbindung lässt sich im laufenden Container mit
+`python3 /app/scripts/printer-bridge/start.py --probe DRUCKER-ID` prüfen.
+Der Test meldet sich an und liest den Live-Status. Für unterstützte Geräte
+lautet der Eintrag in der privaten Bridge-Konfiguration
+`"startCommand": ["/usr/bin/python3", "/app/scripts/printer-bridge/start.py"]`.
+Die Bridge übergibt die Reservierung als JSON auf stdin.
 
 ```json
 {
@@ -333,7 +330,8 @@ Adapter-Vertrag:
   `{"runId":"UUID","state":"accepted"}`. `accepted` bedeutet bestätigte
   Annahme durch den Drucker. `rejected` bedeutet sicher keinen Start;
   `unknown` bedeutet unklaren Ausgang. Kein automatisches Wiederholen nach
-  Timeout. Der Prozess wird nach 20 Sekunden beendet.
+  Timeout. Die Frist für einen neuen Start beträgt höchstens 20 Sekunden.
+  Für die Rückmeldung eines bereits übermittelten Auftrags wartet die Bridge bis zu 65 Sekunden.
 - Keine Secrets ausgeben. stderr wird nicht an die Web-App weitergegeben.
 
 Danach können der Operator `liveEnabled: true` am lokalen Dienst und

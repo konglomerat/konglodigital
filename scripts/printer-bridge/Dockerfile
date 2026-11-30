@@ -13,7 +13,7 @@ RUN curl -fsSL https://nodejs.org/dist/v22.23.4/node-v22.23.4-linux-x64.tar.xz -
     mkdir node && tar -xJf node.tar.xz -C node --strip-components=1
 RUN curl -fsSL https://raw.githubusercontent.com/bambulab/BambuStudio/v02.07.01.62/resources/cert/slicer_base64.cer -o sdk/slicer_base64.cer && \
     echo 'f504dc1c37bc9741b7a95198914e67f3f6f1d917b1e45eaa14b9e84eb7b51ec8  sdk/slicer_base64.cer' | sha256sum -c -
-COPY scripts/printer-terminal/send.cpp ./send.cpp
+COPY scripts/printer-terminal/send.cpp scripts/printer-terminal/live-material.hpp ./
 RUN curl -fsSL https://raw.githubusercontent.com/bambulab/BambuStudio/v02.08.02.61/src/slic3r/Utils/bambu_networking.hpp -o include/bambu_networking.hpp && \
     echo '45d0ac80081fc60ed9cd485d9961d41066c59a3056bebdf41b0eb82f9e86a069  include/bambu_networking.hpp' | sha256sum -c - && \
     g++ -std=c++17 -O2 -Iinclude send.cpp -ldl -lpthread -o sdk/sender

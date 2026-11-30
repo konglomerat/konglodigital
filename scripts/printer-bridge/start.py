@@ -45,7 +45,7 @@ def dispatch(request, bridge, bridge_path, directory):
     if plan["ams"] != request["useAms"] or mapping != (request["amsMapping"] if plan["ams"] else [-1]):
         raise Refusal("Materialzuordnung geändert")
     sdk_call(native_config(bridge_path, printer), {"id": printer["id"], "name": printer["model"]},
-             directory, "print", {**plan, "deadlineMs": int(deadline * 1000), "file": str(dest),
+             directory, "print", {**plan, "expectedSlot": material["slot"], "deadlineMs": int(deadline * 1000), "file": str(dest),
                                   "configFile": str(config_file), "job": job, "plate": request["plate"]})
 
 

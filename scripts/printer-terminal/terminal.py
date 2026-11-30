@@ -379,7 +379,7 @@ def sdk_call(cfg, printer, directory, mode, params=None):
         for line in result.stderr.splitlines():
             if re.fullmatch(r"TERMINAL [a-z]+ -?[0-9]+", line):
                 print(line, flush=True)
-    if result.returncode in (10, 11, 12, 13, 14):
+    if result.returncode in (10, 11, 12, 13, 14, 15):
         raise Refusal(
             {
                 10: "Bambu-Dienst nicht verfuegbar",
@@ -387,6 +387,7 @@ def sdk_call(cfg, printer, directory, mode, params=None):
                 12: "Kein Live-Status",
                 13: "Drucker nicht frei",
                 14: "Bambu-Anmeldung fehlt",
+                15: "Material oder Duese am Drucker geaendert",
             }[result.returncode]
         )
     if result.returncode:

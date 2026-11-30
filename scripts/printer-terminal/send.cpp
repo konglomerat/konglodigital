@@ -4,6 +4,7 @@
 #include <cstring>
 using Json=nlohmann::json;
 #include "bambu_networking.hpp"
+#include "live-material.hpp"
 #include <atomic>
 #include <chrono>
 #include <deque>
@@ -66,11 +67,21 @@ int main(int argc, char **argv) {
     std::atomic<bool> connected{false}, idle{false}, sentStage{false};
     std::atomic<long long> seen{0};
     api<int(*)(void*,BBL::OnServerConnectedFn)>(lib,"bambu_network_set_on_server_connected_fn")(agent,[&](int rc,int reason){ diag("callback",rc);diag("reason",reason);connected=rc==0; });
+    const bool checkMaterial = cfg.contains("expectedSlot");
+    std::atomic<bool> materialOK{!checkMaterial};
+    Json liveReport = Json::object();
+    std::mutex reportLock;
     BBL::OnMessageFn message=[&](Str id, Str report) {
         if (id!=device) return;
         auto root=Json::parse(report,nullptr,false);
         if (!root.is_object() || !root.contains("print") || !root["print"].is_object()) return;
         const auto &p=root["print"];
+        if (checkMaterial) {
+            if (p.value("command", std::string{}) != "push_status") return;
+            std::lock_guard<std::mutex> lock(reportLock);
+            liveReport.merge_patch(p);
+            materialOK = matchesLiveSlot(liveReport, cfg.at("expectedSlot"));
+        }
         if (p.contains("gcode_state") && p["gcode_state"].is_string()) {
             idle=p["gcode_state"]=="IDLE" || p["gcode_state"]=="FINISH";
             seen=nowMs();
@@ -95,8 +106,9 @@ int main(int argc, char **argv) {
     api<void(*)(void*,Str,bool)>(lib,"bambu_network_install_device_cert")(agent,device,false);
     auto refresh=api<int(*)(void*,Str,Str,int,int)>(lib,"bambu_network_send_message");
     auto poll=[&](){refresh(agent,device,R"({"pushing":{"sequence_id":"8001","command":"pushall","version":1,"push_target":1}})",0,0);};
-    for(int i=0; !seen && i<400; i++){if(i%80==0) poll(); pump();}
+    for(int i=0; (!seen || !materialOK) && i<400; i++){if(i%80==0) poll(); pump();}
     if (!seen) std::_Exit(12);
+    if (!materialOK) std::_Exit(15);
     if (probe) std::_Exit(0);
     const auto latestStart = cfg.value("deadlineMs", 0LL);
     auto expired = [&](){
@@ -119,7 +131,7 @@ int main(int argc, char **argv) {
     params.use_ssl_for_ftp=params.use_ssl_for_mqtt=true;
     std::atomic<bool> done{false};
     int result=-1;
-    auto cancelled=[&](){return !sentStage && (expired() || !idle || nowMs()-seen>25000 || !connected);};
+    auto cancelled=[&](){return !sentStage && (expired() || !materialOK || !idle || nowMs()-seen>25000 || !connected);};
     // The process boundary distinguishes preflight refusal from an ambiguous SDK result.
     std::thread worker([&](){
         result=start(agent,params,[&](int stage,int,Str){ if(stage==BBL::PrintingStageSending)sentStage=true; },
