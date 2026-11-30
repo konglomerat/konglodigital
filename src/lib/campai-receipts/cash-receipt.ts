@@ -3,9 +3,9 @@ import type { NextRequest } from "next/server";
 
 import {
   costCenterForbiddenResponse,
+  forbiddenResponse,
   getBuchhaltungRouteAccess,
 } from "@/lib/access/server";
-import { isCostCenterAllowed } from "@/lib/buchhaltung-werkbereiche";
 import { mergeCampaiTags } from "@/lib/campai-booking-tags";
 import { validateDebtorAddressForAmount } from "@/lib/campai-debtors";
 import { uploadCampaiReceiptFile } from "@/lib/campai-receipt-files";
@@ -23,6 +23,7 @@ import {
   toIsoDate,
 } from "./parsers";
 import { MAX_RECEIPT_TAGS, parseReceiptTags } from "./tags";
+import { canBookCashReceipt } from "./transfer";
 
 export type CashReceiptDirection = "expense" | "revenue";
 
@@ -32,6 +33,7 @@ type ParsedCashReceipt = {
   counterpartyName: string;
   costCenter1: number | null;
   costCenter2: number | null;
+  transferCostCenter2: number | null;
   positionAccount: number | null;
   extraTags: string[];
   notes: string;
@@ -135,6 +137,7 @@ const parseCashReceiptInput = (
       counterpartyName,
       costCenter1: parsePositiveInt(body.costCenter1),
       costCenter2: parsePositiveInt(body.costCenter2),
+      transferCostCenter2: parsePositiveInt(body.transferCostCenter2),
       positionAccount: parsePositiveInt(body.positionAccount),
       extraTags,
       notes,
@@ -245,8 +248,17 @@ export const handleCashReceipt = async (
       );
     }
     const receipt = parsed.receipt;
-    if (!isCostCenterAllowed(receipt.costCenter2, routeAccess.allowedCostCenters)) {
-      return costCenterForbiddenResponse();
+    if (
+      !canBookCashReceipt(
+        { ...receipt, direction },
+        routeAccess.allowedCostCenters,
+      )
+    ) {
+      return receipt.transferCostCenter2 !== null
+        ? forbiddenResponse(
+            "Bei Umbuchungen muss Sender oder Empfänger in einem Bereich liegen, für den du Buchhaltung hast.",
+          )
+        : costCenterForbiddenResponse();
     }
     const positionAccount = receipt.positionAccount ?? defaultPositionAccount;
 

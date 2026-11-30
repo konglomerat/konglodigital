@@ -42,12 +42,16 @@ export const GET = async (request: NextRequest) => {
   try {
     const includeNonBookable =
       request.nextUrl.searchParams.get("includeNonBookable") === "1";
-    // Mit Bereichs-Buchhaltung nur die eigenen Kostenstellen — so bieten die
-    // Buchungsformulare gar keine fremden an.
+    // Umbuchungen gehen auch an fremde Bereiche (z. B. Overhead an die Basis).
+    const forTransfer = request.nextUrl.searchParams.get("forTransfer") === "1";
+    // Sonst mit Bereichs-Buchhaltung nur die eigenen Kostenstellen — so bieten
+    // die Buchungsformulare gar keine fremden an.
     const costCenters = (
       await fetchCampaiCostCenters({ includeNonBookable })
-    ).filter((option) =>
-      isCostCenterAllowed(option.value, routeAccess.allowedCostCenters),
+    ).filter(
+      (option) =>
+        forTransfer ||
+        isCostCenterAllowed(option.value, routeAccess.allowedCostCenters),
     );
 
     return NextResponse.json({ costCenters });

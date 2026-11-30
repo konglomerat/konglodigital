@@ -24,6 +24,7 @@ const RESERVED_SLUGS = new Set([
   "invoice",
   "pretix-import",
   "reimbursement",
+  "umbuchung",
 ]);
 
 export const isWerkbereichCostCenter = (value: string): boolean =>

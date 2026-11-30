@@ -26,6 +26,11 @@ const BOOKING_GROUPS = [
         label: "Eigenbeleg",
         description: "Wenn es keinen Originalbeleg gibt",
       },
+      {
+        href: "/receipts/umbuchung",
+        label: "Umbuchung",
+        description: "Geld zwischen Werkbereichen umbuchen",
+      },
     ],
   },
   {
