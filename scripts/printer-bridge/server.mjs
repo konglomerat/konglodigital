@@ -162,10 +162,15 @@ export function createBridgeServer(config, { capture = camera => camera.type ===
       // The cloud helper only emits allowlisted numeric diagnostics. Never log
       // SDK stdout/stderr, camera URLs, tokens, or incoming request bodies.
       console.error('Printer bridge request failed', /^Camera (helper|request)/.test(error?.message ?? '') ? error.message : 'Connection unavailable');
-      if (!res.headersSent) json(res, 503, error?.code === 'LIGHT_UNCONFIRMED'
-        ? { error: 'Printer light could not be confirmed', code: 'LIGHT_UNCONFIRMED' }
+      if (res.headersSent) return res.end();
+      const cameraErrors = {
+        LIGHT_UNCONFIRMED: 'Printer light could not be confirmed',
+        CAMERA_CLOUD_UNAVAILABLE: 'Camera service could not connect to Bambu Cloud',
+      };
+      const code = error?.code;
+      json(res, 503, Object.hasOwn(cameraErrors, code)
+        ? { error: cameraErrors[code], code }
         : { error: 'Printer connection failed; inspect local configuration' });
-      else res.end();
     }
   });
 }

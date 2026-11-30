@@ -110,14 +110,14 @@ const roleConfig = compile('src/lib/access/role-config.ts', {});
 const accessChecks = compile('src/lib/access/access.ts', { '@/lib/access/role-config': roleConfig });
 const accessForRoles = roles => ({ userId: 'u', assignments: roles.filter(role => roleConfig.isRoleName(role)).map(role => ({ userId: 'u', role, scopeId: null })) });
 
-function authFor(user, roles, calls = []) {
+function authFor(user, roles, calls = [], env = {}) {
   return compile('src/lib/printer-automation/auth.ts', {
     'node:crypto': { timingSafeEqual }, 'next/server': { NextResponse },
     '@/lib/access/access': accessChecks,
     '@/lib/access/server': { loadUserAccess: async () => accessForRoles(roles) },
     '@/lib/supabase/route': { createSupabaseRouteClient: () => ({ supabase: { auth: { getUser: async () => ({ data: { user } }) } }, response: {} }),
       withSupabaseCookies: target => { calls.push('cookies'); return target; } },
-  });
+  }, { process: { env }, URL });
 }
 const request = (method = 'GET', origin = 'https://app.test') => ({ method, headers: new Headers({ origin }), nextUrl: new URL('https://app.test/api/admin/printer-automation') });
 const presentation = compile('src/lib/printer-automation/presentation.ts');
@@ -184,6 +184,13 @@ test('all automation actions require an authenticated admin before executing', a
     let reached = false;
     const response = await authFor(user, roles).adminAutomationRequest(request(method), async () => { reached = true; return NextResponse.json({ ok: true }); });
     assert.equal(response.status, expected); assert.equal(reached, expected === 200);
+  }
+});
+test('printer actions behind the proxy require the configured public origin', async () => {
+  const auth = authFor({ id: 'u' }, ['admin'], [], { NEXT_PUBLIC_SITE_URL: 'https://digital.example/' });
+  for (const [origin, expected] of [['https://digital.example', 200], ['https://app.test', 403]]) {
+    const result = await auth.adminAutomationRequest(request('POST', origin), async () => NextResponse.json({ ok: true }));
+    assert.equal(result.status, expected);
   }
 });
 test('cross-origin admin writes are rejected and worker secrets fail closed', async () => {

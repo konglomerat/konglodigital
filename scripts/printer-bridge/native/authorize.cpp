@@ -47,7 +47,8 @@ int main(){
 #ifdef __APPLE__
  report("cert_setup",sym<int(*)(void*,std::string,std::string)>(lib,"bambu_network_set_cert_file")(agent,"/Applications/BambuStudio.app/Contents/Resources/cert","slicer_base64.cer"));
 #else
- report("cert_setup",sym<int(*)(void*,std::string,std::string)>(lib,"bambu_network_set_cert_file")(agent,"/etc/ssl/certs","ca-certificates.crt"));
+ const bool bundledCert = access("/opt/bambu/slicer_base64.cer", R_OK) == 0;
+ report("cert_setup",sym<int(*)(void*,std::string,std::string)>(lib,"bambu_network_set_cert_file")(agent,bundledCert ? "/opt/bambu" : "/etc/ssl/certs", bundledCert ? "slicer_base64.cer" : "ca-certificates.crt"));
 #endif
 #ifdef __APPLE__
  const std::string osType="macos";

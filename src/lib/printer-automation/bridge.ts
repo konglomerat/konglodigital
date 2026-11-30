@@ -36,6 +36,7 @@ async function bridgeRequest(endpoint: string, init?: RequestInit, timeout = 15_
   const response = await fetch(`${url.toString().replace(/\/$/, "")}${endpoint}`, options);
   if (!response.ok) {
     const details = await readLimitedBody(response.body, 4096).then(body => JSON.parse(body.toString())).catch(() => null);
+    if (details?.code === "CAMERA_CLOUD_UNAVAILABLE") throw new AutomationError("Der Kameradienst kann keine Verbindung zur Bambu Cloud aufbauen. Das Druckbett konnte nicht geprüft werden.", 503);
     if (details?.code === "LIGHT_UNCONFIRMED") throw new AutomationError("Die Druckerbeleuchtung konnte nicht als eingeschaltet bestätigt werden. Es wurde kein neues Foto aufgenommen.", 503);
     throw new AutomationError(`Drucker-Dienst meldet Fehler ${response.status}.`, 503);
   }

@@ -20,7 +20,9 @@ export async function adminAutomationRequest(request: NextRequest, action: (user
     }
     if (!["GET", "HEAD"].includes(request.method)) {
       const origin = request.headers.get("origin");
-      if ((origin && origin !== request.nextUrl.origin) || request.headers.get("sec-fetch-site") === "cross-site") {
+      const publicUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL;
+      const expectedOrigin = publicUrl ? new URL(publicUrl).origin : request.nextUrl.origin;
+      if ((origin && origin !== expectedOrigin) || request.headers.get("sec-fetch-site") === "cross-site") {
         throw new AutomationError("Ungültige Anfrageherkunft.", 403);
       }
     }

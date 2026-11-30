@@ -11,6 +11,8 @@ RUN mkdir -p include/nlohmann sdk && \
 RUN curl -fsSL https://nodejs.org/dist/v22.23.4/node-v22.23.4-linux-x64.tar.xz -o node.tar.xz && \
     echo '1805bcd35e6815559bd2eb97db438d3fdb0eb3a5e6a977b7c1badca76337e9ce  node.tar.xz' | sha256sum -c - && \
     mkdir node && tar -xJf node.tar.xz -C node --strip-components=1
+RUN curl -fsSL https://raw.githubusercontent.com/bambulab/BambuStudio/v02.07.01.62/resources/cert/slicer_base64.cer -o sdk/slicer_base64.cer && \
+    echo 'f504dc1c37bc9741b7a95198914e67f3f6f1d917b1e45eaa14b9e84eb7b51ec8  sdk/slicer_base64.cer' | sha256sum -c -
 COPY scripts/printer-bridge/native ./native
 RUN g++ -std=c++17 -O2 -Iinclude native/light-state.test.cpp -o light-test && ./light-test && \
     g++ -std=c++17 -O2 -Iinclude native/authorize.cpp -ldl -lpthread -o authorize && \
@@ -28,6 +30,7 @@ COPY --from=build /build/sdk /opt/bambu
 COPY --from=build /build/authorize /build/receive /opt/camera/
 COPY scripts/printer-bridge/*.mjs ./scripts/printer-bridge/
 COPY scripts/printer-automation-worker.mjs ./scripts/
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt SSL_CERT_DIR=/etc/ssl/certs CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 ENV FFMPEG_PATH=/usr/bin/ffmpeg LD_LIBRARY_PATH=/opt/bambu PRINTER_BRIDGE_CONFIG=/config/bridge.json
 RUN mkdir -p /state /captures && chown node:node /state /captures
 USER node

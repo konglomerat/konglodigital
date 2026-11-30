@@ -22,7 +22,11 @@ export function runCameraProcess(command, args, input, { signal, diagnosticFd = 
     proc.on('close', code => {
       clean();
       const values = Object.fromEntries(diagnostics.split('\n').filter(line => /^[a-z_]+=-?\d+$/.test(line)).map(line => { const [key, value] = line.split('='); return [key, Number(value)]; }));
-      if (code !== 0 || signal?.aborted || oversized) return reject(new Error(`${signal?.aborted ? 'Camera request timed out' : 'Camera helper failed'}: ${JSON.stringify(values)}`));
+      if (code !== 0 || signal?.aborted || oversized) {
+        const error = new Error(`${signal?.aborted ? 'Camera request timed out' : 'Camera helper failed'}: ${JSON.stringify(values)}`);
+        if (values.connected === 0 && values.connect < 0) error.code = 'CAMERA_CLOUD_UNAVAILABLE';
+        return reject(error);
+      }
       resolve(values);
     });
     proc.stdin.end(input);
@@ -45,8 +49,8 @@ async function cloudSession(camera, signal) {
   if (!bound.devices?.some(device => device.dev_id === printerId)) throw new Error('Printer does not belong to cloud account');
   const uid = String(profile.uidStr || profile.uid || '');
   if (!uid) throw new Error('Bambu account identity unavailable');
-  return JSON.stringify({ command: 'user_login', data: { token: stored.token, refresh_token: stored.refreshToken,
-    expires_in: String(Math.floor((stored.expiresAt - Date.now()) / 1000)), refresh_expires_in: '31536000',
+  return JSON.stringify({ command: 'user_login', data: { token: stored.token, refresh_token: stored.refreshToken ?? '',
+    expires_in: String(Math.floor((stored.expiresAt - Date.now()) / 1000)), refresh_expires_in: stored.refreshToken ? '31536000' : '0',
     user: { uid, name: profile.name || '', account: profile.account || '', avatar: profile.avatar || '' } } });
 }
 
