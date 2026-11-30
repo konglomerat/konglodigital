@@ -202,6 +202,24 @@ const getFailReason = (value?: string) => {
   return normalized;
 };
 
+function hardwareIssue(report?: PushStatus): string | undefined {
+  if (!Array.isArray(report?.hms)) return;
+  for (const alarm of report.hms) {
+    if (Number(alarm?.attr) === 0x03000D00 && Number(alarm?.code) === 0x00020005)
+      return "Der Drucker meldet, dass die Bauplatte möglicherweise falsch sitzt.";
+    if (Number(alarm?.attr) === 0x03001200 && Number(alarm?.code) === 0x00020001)
+      return "Der Drucker meldet eine gelöste Frontabdeckung am Druckkopf.";
+  }
+}
+
+function pendingPrintError(report?: PushStatus): BambuPrinter["pendingPrintError"] {
+  const code = Number(report?.print_error);
+  const taskId = String(report?.subtask_id ?? "");
+  if (!["IDLE", "FINISH", "FAILED"].includes(report?.gcode_state?.toUpperCase() ?? "") ||
+      !Number.isSafeInteger(code) || code <= 0 || code > 0xffffffff || !/^[1-9]\d{0,23}$/.test(taskId)) return;
+  return { code, taskId };
+}
+
 const normalizeStatus = (
   online: boolean,
   pushStatus?: PushStatus,
@@ -245,7 +263,7 @@ const normalizeStatus = (
       currentState ?? "",
     )
   ) {
-    return "idle";
+    return hardwareIssue(pushStatus) ? "error" : "idle";
   }
 
   return "unknown";
@@ -282,6 +300,8 @@ const getPrinterStatusDetail = (
   }
 
   const details = [
+    hardwareIssue(pushStatus),
+    Number(pushStatus?.print_error) === 0x03004000 ? "Referenzfahrt der Z-Achse fehlgeschlagen." : undefined,
     getFailReason(pushStatus?.fail_reason),
     getPrintErrorCode(pushStatus?.print_error)
       ? `Fehlercode ${getPrintErrorCode(pushStatus?.print_error)}`
@@ -1230,6 +1250,35 @@ const collectPushStatuses = async (
   return statuses;
 };
 
+// Acknowledge only the finished task and error the operator saw; a new fault must be reviewed separately.
+export async function recheckPrinter(printerId: string, expected?: BambuPrinter["pendingPrintError"]) {
+  const [uid, token] = await Promise.all([getUid(), getAccessToken()]);
+  const read = async () => (await collectPushStatuses(token, uid, [printerId])).get(printerId);
+  let report = await read();
+  const current = pendingPrintError(report);
+  if (expected && current?.taskId === expected.taskId && current.code === expected.code && process.env.PRINTER_AUTOMATION_LIVE_ENABLED === "true") {
+    const host = process.env.BAMBULAB_MQTT_HOST ?? DEFAULT_MQTT_HOST;
+    const client = await mqtt.connectAsync(`mqtts://${host}:8883`, {
+      username: `u_${uid}`, password: token, rejectUnauthorized: true, reconnectPeriod: 0, connectTimeout: MQTT_STATUS_TIMEOUT_MS,
+    });
+    try {
+      await client.publishAsync(`device/${printerId}/request`, JSON.stringify({ print: {
+        command: "clean_print_error", sequence_id: Date.now().toString(), subtask_id: current.taskId, print_error: current.code,
+      } }), { qos: 0, retain: false });
+    } finally { await client.endAsync(true); }
+    report = await read();
+  }
+  if (!report?.gcode_state || (expected && (report.print_error == null || !Array.isArray(report.hms)))) {
+    return { ready: false, message: "Keine vollständige aktuelle Rückmeldung. Bitte erneut prüfen." };
+  }
+  const status = normalizeStatus(true, report);
+  const findings = readNativeDetection(report).findings;
+  if (status === "idle" && !findings.length) return { ready: true, message: "Der Drucker bestätigt fehlerfreien Leerlauf." };
+  const labels: Record<PrinterStatus, string> = { error: "Fehler", printing: "Druck läuft.", paused: "Der Druck ist pausiert.",
+    idle: "Bereit", unknown: "Betriebszustand unklar.", offline: "Drucker offline." };
+  return { ready: false, message: getPrinterStatusDetail(status, report) || findings.join(" · ") || labels[status] };
+}
+
 const fetchPrinterMetadata = async () => {
   const devices = await getDevices();
   return devices.map(toPrinterMetadata);
@@ -1345,6 +1394,7 @@ export const fetchPrintersFromCloud = async ({ includeJobImages = false } = {}):
         .map(value => String(value ?? "")).find(value => /^[1-9]\d*$/.test(value)) : undefined,
       jobName: hasActiveJob && jobName ? jobName : undefined,
       jobImageUrl: includeJobImages && hasActiveJob ? await currentTaskPreview(device.id, pushStatus, printStatus) : undefined,
+      pendingPrintError: pendingPrintError(freshPushStatus),
       statusDetail: getPrinterStatusDetail(status, pushStatus),
       rawStatus:
         pushStatus?.gcode_state?.toUpperCase() ??

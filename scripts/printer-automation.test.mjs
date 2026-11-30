@@ -76,6 +76,48 @@ test('MQTT waits for subscription acknowledgement and rejects retained or incomp
   assert.equal(timers.size, 0);
 });
 
+test('repair recheck acknowledges only the exact idle task error and verifies the subsequent live hardware report', async () => {
+  const hardware = [{ attr: 0x03000D00, code: 0x00020005 }];
+  const expected = { taskId: '51', code: 0x03004000 };
+  let report = { gcode_state: 'IDLE', print_error: expected.code, subtask_id: '51', hms: hardware };
+  let cleared = false;
+  const commands = [];
+  const mqtt = {
+    connect() {
+      const client = new EventEmitter();
+      client.subscribe = (_topic, _options, cb) => cb();
+      client.publish = () => client.emit('message', 'device/p1/report', Buffer.from(JSON.stringify({ print: {
+        ...report, command: 'push_status', nozzle_diameter: '0.4', ams: {},
+      } })), { retain: false });
+      client.end = () => {};
+      queueMicrotask(() => client.emit('connect'));
+      return client;
+    },
+    connectAsync: async () => ({
+      publishAsync: async (topic, body) => { commands.push([topic, JSON.parse(body).print]); report = { ...report, print_error: 0, hms: cleared ? [] : hardware }; },
+      endAsync: async () => {},
+    }),
+  };
+  const env = { BAMBULAB_UID: 'uid', PRINTER_AUTOMATION_LIVE_ENABLED: 'true' };
+  const cloud = compile('src/lib/bambu-cloud.ts', {
+    '@/lib/printer-automation/native-detection': native, 'node:crypto': { randomUUID }, 'node:fs/promises': {}, 'node:path': {},
+    mqtt: { default: mqtt }, '@/lib/printer-automation/material': materials, 'next/cache': { unstable_cache: fn => fn }, '@/lib/supabase/admin': {},
+  }, { process: { env }, setTimeout: () => 1, clearTimeout() {} }, '\ntokenCache = {token:"test",expiresAt:Date.now()+3600000}; storedTokensLoaded = true;');
+  assert.equal((await cloud.recheckPrinter('p1', { ...expected, taskId: '50' })).ready, false);
+  await cloud.recheckPrinter('p1', { ...expected, code: 12 });
+  report.gcode_state = 'RUNNING'; await cloud.recheckPrinter('p1', expected);
+  assert.equal(commands.length, 0);
+  report.gcode_state = 'IDLE';
+  const after = await cloud.recheckPrinter('p1', expected);
+  assert.equal(after.ready, false); assert.match(after.message, /Bauplatte/);
+  assert.equal(commands.length, 1);const [topic, command] = commands[0];
+  assert.equal(topic, 'device/p1/request');assert.equal(command.command, 'clean_print_error');
+  assert.equal(command.print_error, expected.code);assert.equal(command.subtask_id, '51');
+  cleared = true; report.print_error = expected.code;
+  assert.equal((await cloud.recheckPrinter('p1', expected)).ready, true);
+  await cloud.recheckPrinter('p1', expected); assert.equal(commands.length, 2);
+});
+
 test('15 minutes of continuously observed idle are required', () => {
   assert.equal(decisions.observeIdle(automation, printer, now).ready, true);
   assert.equal(decisions.observeIdle({ ...automation, idle_since: iso(now - types.IDLE_MS + 1) }, printer, now).ready, false);

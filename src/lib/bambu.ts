@@ -22,6 +22,7 @@ export interface BambuPrinter {
   finishedJobId?: string;
   finishedJobName?: string;
   jobImageUrl?: string;
+  pendingPrintError?: { taskId: string; code: number };
   statusDetail?: string;
   rawStatus?: string;
   remainingMinutes?: number;

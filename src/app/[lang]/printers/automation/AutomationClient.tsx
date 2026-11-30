@@ -57,6 +57,28 @@ function PrinterCard({ printer, automation, overview, refresh, now, snapshot, ca
   const [acknowledge, setAcknowledge] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [checkMessage, setCheckMessage] = useState("");
+  const [checking, setChecking] = useState(false);
+  const checkLock = useRef(false);
+  const pendingError = overview.liveEnabled ? printer.pendingPrintError : undefined;
+  const recheck = async () => {
+    if (checkLock.current) return;
+    checkLock.current = true;
+    setChecking(true); setCheckMessage("");
+    try {
+      const result = await api<{ ready: boolean; message: string }>("/recheck", { method: "POST",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ printerId: printer.id, expected: pendingError }) });
+      let note = result.message;
+      if (result.ready && automation?.mode === "armed" && automation.phase === "watching" && !automation.series_paused && automation.remaining_runs > 0) {
+        note += " Die Automatik prüft Leerlauf und Druckbett für den vorgemerkten Auftrag.";
+      } else if (result.ready && automation?.phase === "blocked") {
+        note += " Bitte das Ergebnis des letzten Startversuchs prüfen und die Serie unter „Dauerschleife einrichten / ändern“ erneut freigeben.";
+      }
+      setCheckMessage(`${new Date().toLocaleTimeString("de-DE")} · ${note}`);
+      await refresh();
+    } catch (e) { setCheckMessage(e instanceof Error ? e.message : "Prüfung fehlgeschlagen."); }
+    finally { checkLock.current = false; setChecking(false); }
+  };
   const capability = overview.bridge.printers.find(p => p.id === printer.id);
   const needsReview = Boolean(automation && automation.phase !== "watching");
   const canArm = overview.storage.available && overview.liveEnabled && capability?.canStart && capability.camera;
@@ -108,6 +130,12 @@ function PrinterCard({ printer, automation, overview, refresh, now, snapshot, ca
               <p className="mt-2 text-sm">{activity.fromLoop ? "Dieser Auftrag stammt aus der Dauerschleife." : "Keine bestätigte Zuordnung zur Dauerschleife."}</p>
             </>}
             {printer.statusDetail && <p className={`mt-2 text-sm ${printer.status === "error" ? "text-destructive" : "text-muted-foreground"}`}>{printer.statusDetail}</p>}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Button size="small" loading={checking} disabled={busy} onClick={recheck}>
+                {pendingError ? "Fehler behoben · quittieren und prüfen" : "Drucker erneut prüfen"}
+              </Button>
+              {checkMessage && <p role="status" className="text-sm">{checkMessage}</p>}
+            </div>
             <p className="mt-3 text-xs text-muted-foreground">
               {printer.statusSource === "unavailable" ? "Status nicht verfügbar" : activity.stale ? "Veralteter Status" : printer.liveStateConfirmed ? "Live vom Drucker" : "Cloud-Status · nicht live bestätigt"}
               {printer.statusObservedAt && <> · {timestamp(printer.statusObservedAt)}</>}
