@@ -30,10 +30,14 @@ type PrintStatus = {
   dev_online?: boolean;
   progress?: number | null;
   task_name?: string | null;
+  task_id?: string | number;
+  thumbnail?: string | null;
   task_status?: string | null;
 };
 
 type TaskEntry = {
+  profileId?: number | string;
+  modelId?: string;
   id: number | string;
   title?: string;
   status?: number | string;
@@ -78,7 +82,7 @@ export type PrintJob = {
   errorDetail?: string;
 };
 
-export type PrinterHistoryJob = Pick<PrintJob, "id" | "title" | "status" | "startTime" | "endTime" | "durationSeconds" | "weightGrams"> & {
+export type PrinterHistoryJob = Pick<PrintJob, "id" | "title" | "status" | "startTime" | "endTime" | "durationSeconds" | "weightGrams" | "imageUrl"> & {
   printerId: string;
   plate: number;
   useAms: boolean;
@@ -113,6 +117,8 @@ type PushStatus = {
   layer_num?: number | string;
   total_layer_num?: number | string;
   subtask_name?: string;
+  subtask_id?: string | number;
+  task_id?: string | number;
   command?: string;
 };
 
@@ -853,6 +859,10 @@ const fetchTaskPage = async (limit: number, offset = 0) =>
     `/v1/user-service/my/tasks?limit=${normalizeTaskLimit(limit)}&offset=${Math.max(0, Math.round(offset))}`,
   );
 
+const taskPreviewUrl = (job: TaskEntry) =>
+  job.cover ?? job.coverUrl ?? job.thumbnail ?? job.thumbnailUrl ?? job.image ??
+  job.pic ?? job.preview ?? job.thumb ?? job.fileCover ?? job.fileCoverUrl ?? undefined;
+
 const toPrintJob = (job: TaskEntry): PrintJob => ({
   id: String(job.id ?? ""),
   title: job.title ?? "Untitled",
@@ -863,18 +873,7 @@ const toPrintJob = (job: TaskEntry): PrintJob => ({
   durationSeconds: job.costTime ?? undefined,
   weightGrams: job.weight ?? undefined,
   mode: job.mode ?? undefined,
-  imageUrl:
-    job.cover ??
-    job.coverUrl ??
-    job.thumbnail ??
-    job.thumbnailUrl ??
-    job.image ??
-    job.pic ??
-    job.preview ??
-    job.thumb ??
-    job.fileCover ??
-    job.fileCoverUrl ??
-    undefined,
+  imageUrl: taskPreviewUrl(job),
   errorDetail: getTaskErrorDetail(job),
 });
 
@@ -1018,16 +1017,55 @@ export async function fetchPrinterHistory(printerId: string, offset = 0) {
     `/v1/user-service/my/tasks?deviceId=${encodeURIComponent(printerId)}&limit=${limit}&offset=${offset}`,
   );
   const hits = response.hits ?? [];
-  return { jobs: hits.filter(task => task.deviceId === printerId).map(toPrinterHistoryJob),
+  return { jobs: hits.filter(task => task.deviceId === printerId).map(task => ({ ...toPrinterHistoryJob(task), imageUrl: taskPreviewUrl(task) })),
     nextOffset: hits.length && offset + hits.length < (response.total ?? Infinity) ? offset + hits.length : null };
 }
 
-export async function fetchPrinterHistoryJob(printerId: string, taskId: string): Promise<PrinterHistoryJob | null> {
+async function fetchBoundHistoryTask(printerId: string, taskId: string) {
   if (!/^\d{1,24}$/.test(taskId)) return null;
   const task = await requestJsonAuthenticated<TaskEntry>(`/v1/user-service/my/task/${taskId}`);
-  // Refetch from the authenticated account; never trust a client-supplied title, model or printer binding.
-  if (String(task.id) !== taskId || task.deviceId !== printerId) return null;
-  return toPrinterHistoryJob(task);
+  return String(task.id) === taskId && task.deviceId === printerId ? task : null;
+}
+
+export async function fetchPrinterHistoryJob(printerId: string, taskId: string): Promise<PrinterHistoryJob | null> {
+  const task = await fetchBoundHistoryTask(printerId, taskId);
+  return task ? toPrinterHistoryJob(task) : null;
+}
+
+type HistoryProfile = {
+  profile_id?: string | number;
+  model_id?: string;
+  url?: string;
+  context?: { plates?: { index: number; gcode?: { url?: string; name?: string } }[] };
+};
+
+// Only follow file links supplied by the authenticated profile. Never send the account token to object storage.
+function historyArchiveUrl(raw?: string) {
+  if (!raw || !URL.canParse(raw)) return null;
+  const url = new URL(raw);
+  if (url.protocol !== "https:" || url.username || url.password || url.port) return null;
+  const bucket = "or-cloud-model-prod";
+  const s3 = /^s3(?:\.dualstack)?\.[a-z0-9-]+\.amazonaws\.com$/;
+  const allowed = url.hostname === "model-file.bambulab.com"
+    || (s3.test(url.hostname) && url.pathname.startsWith(`/${bucket}/`))
+    || (url.hostname.startsWith(`${bucket}.`) && s3.test(url.hostname.slice(bucket.length + 1)));
+  return allowed && url.pathname.toLowerCase().endsWith(".3mf") ? url : null;
+}
+
+export async function fetchHistoryPrintArchive(printerId: string, taskId: string) {
+  const task = await fetchBoundHistoryTask(printerId, taskId);
+  if (!task?.modelId || !/^\d+$/.test(String(task.profileId))) return null;
+  const profile = await requestJsonAuthenticated<HistoryProfile>(
+    `/v1/iot-service/api/user/profile/${task.profileId}?model_id=${encodeURIComponent(task.modelId)}`,
+  );
+  if (String(profile.profile_id) !== String(task.profileId) || profile.model_id !== task.modelId) return null;
+  const job = toPrinterHistoryJob(task);
+  const plate = profile.context?.plates?.find(item => item.index === job.plate);
+  const url = historyArchiveUrl(plate?.gcode?.url) ?? historyArchiveUrl(profile.url);
+  if (!url) return null;
+  const response = await fetch(url, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(30_000) });
+  if (!response.ok || !response.body) throw new Error("History archive download failed");
+  return { body: response.body, plate: job.plate };
 }
 
 export const fetchPrintJobsAndUsageFromCloud = async (recentLimit = 20) => {
@@ -1208,7 +1246,23 @@ const fetchPrinterStatuses = async (
   return { printStatuses, pushStatuses };
 };
 
-export const fetchPrintersFromCloud = async (): Promise<BambuPrinter[]> => {
+const fetchTaskPreviewCached = unstable_cache(async (printerId: string, taskId: string) => {
+  const task = await fetchBoundHistoryTask(printerId, taskId);
+  return task ? taskPreviewUrl(task) ?? null : null;
+}, ["bambu-current-task-preview"], { revalidate: 120 });
+
+async function currentTaskPreview(printerId: string, push?: PushStatus, cloud?: PrintStatus) {
+  const liveId = [push?.subtask_id, push?.task_id].map(id => String(id ?? "")).find(id => /^[1-9]\d{0,23}$/.test(id));
+  const cloudId = String(cloud?.task_id ?? "");
+  const sameCloudJob = !push || (liveId ? liveId === cloudId : Boolean(push.subtask_name && push.subtask_name === cloud?.task_name));
+  if (sameCloudJob && cloud?.thumbnail?.startsWith("https://")) return cloud.thumbnail;
+  const taskId = liveId ?? (sameCloudJob ? cloudId : "");
+  if (!/^[1-9]\d{0,23}$/.test(taskId)) return undefined;
+  // Missing covers and printer-local jobs must not affect the live status.
+  return (await fetchTaskPreviewCached(printerId, taskId).catch(() => null)) ?? undefined;
+}
+
+export const fetchPrintersFromCloud = async ({ includeJobImages = false } = {}): Promise<BambuPrinter[]> => {
   const uid = await getUid();
   const metadata = await fetchPrinterMetadataCached();
   const { printStatuses, pushStatuses } = await fetchPrinterStatuses(
@@ -1226,7 +1280,7 @@ export const fetchPrintersFromCloud = async (): Promise<BambuPrinter[]> => {
     }
   });
 
-  return metadata.map((device) => {
+  return Promise.all(metadata.map(async (device) => {
     const printStatus = printStatuses.get(device.id);
     const freshPushStatus = pushStatuses.get(device.id);
     const cachedPushStatus = pushStatusCache.get(device.id);
@@ -1271,7 +1325,10 @@ export const fetchPrintersFromCloud = async (): Promise<BambuPrinter[]> => {
       serial: device.serial,
       status,
       progress,
+      jobId: hasActiveJob ? [pushStatus?.subtask_id, pushStatus?.task_id, printStatus?.task_id]
+        .map(value => String(value ?? "")).find(value => /^[1-9]\d*$/.test(value)) : undefined,
       jobName: hasActiveJob && jobName ? jobName : undefined,
+      jobImageUrl: includeJobImages && hasActiveJob ? await currentTaskPreview(device.id, pushStatus, printStatus) : undefined,
       statusDetail: getPrinterStatusDetail(status, pushStatus),
       rawStatus:
         pushStatus?.gcode_state?.toUpperCase() ??
@@ -1299,5 +1356,5 @@ export const fetchPrintersFromCloud = async (): Promise<BambuPrinter[]> => {
       materialInventory: parseMaterialInventory(pushStatus, device.model, new Date(statusObservedAt).toISOString(), Boolean(freshPushStatus?.gcode_state)),
       updatedAt: new Date(now).toISOString(),
     } satisfies BambuPrinter;
-  });
+  }));
 };

@@ -30,7 +30,7 @@ async function write(file: string, data: unknown) {
   finally { await fs.unlink(temporary).catch(() => {}); }
 }
 
-export type LastPrinterPhoto = { capturedAt: string; source: "camera-service" | "cloud-test"; sha256: string; jpeg: string };
+export type LastPrinterPhoto = { capturedAt: string; source: PrinterPhotoView["source"]; sha256: string; jpeg: string };
 export async function readLastPrinterPhoto(printerId: string) {
   return read<LastPrinterPhoto>(location(printerId, "photo"), 6 * 1024 * 1024);
 }
@@ -90,10 +90,11 @@ const filePath = (id: string) => {
   if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error("Invalid draft file");
   return path.join(root(), `${id}.gcode.3mf`);
 };
-export async function attachHistoryDraftFile(printerId: string, taskId: string, bytes: Buffer, file: Omit<HistoryDraftFile, "id" | "bytes">) {
+export async function attachHistoryDraftFile(printerId: string, taskId: string, bytes: Buffer, file: Omit<HistoryDraftFile, "id" | "bytes">, onlyIfMissing = false) {
   return locked(printerId, async () => {
     const draft = await readHistoryDraft(printerId);
     if (!draft || draft.job.id !== taskId) throw new Error("History selection changed");
+    if (onlyIfMissing && draft.file) return draft;
     const id = randomUUID();
     await fs.mkdir(root(), { recursive: true, mode: 0o700 });
     await fs.writeFile(filePath(id), bytes, { mode: 0o600, flag: "wx" });

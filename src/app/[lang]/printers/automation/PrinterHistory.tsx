@@ -1,5 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import JobPreview from "./JobPreview";
+import InfoTip from "./InfoTip";
 import Button from "@/components/knglmrt/Button";
 import type { PrinterHistoryJob } from "@/lib/bambu-cloud";
 import type { HistoryDraft } from "@/lib/printer-automation/local-state";
@@ -44,7 +46,7 @@ export default function PrinterHistory({ printerId, storageAvailable, onTemplate
     setBusy(true); setError(""); setMessage("");
     try {
       const data = await api<{ selection: HistoryDraft }>("/history", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ printerId, taskId: job.id }) });
-      applySelection(data.selection); setMessage("Für diesen Drucker vorgemerkt. Die laufende Automatik wurde nicht geändert.");
+      applySelection(data.selection); setMessage("Als Entwurf vorgemerkt. Dadurch startet kein Druck.");
     } catch (e) { setError(e instanceof Error ? e.message : "Auswahl fehlgeschlagen."); }
     finally { setBusy(false); }
   };
@@ -71,6 +73,16 @@ export default function PrinterHistory({ printerId, storageAvailable, onTemplate
     } catch (e) { setError(e instanceof Error ? e.message : "Upload fehlgeschlagen."); }
     finally { setBusy(false); }
   };
+  const loadHistoryFile = async () => {
+    if (!selection || selection.file) return;
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const params = new URLSearchParams({ printerId, taskId: selection.job.id });
+      const result = await api<{ selection: HistoryDraft }>(`/history/file?${params}`, { method: "PUT" });
+      applySelection(result.selection); setMessage("Druckdatei geprüft und im Entwurf gespeichert.");
+    } catch (e) { setError(e instanceof Error ? e.message : "Die Druckdatei konnte nicht aus der Historie geladen werden."); }
+    finally { setBusy(false); }
+  };
   const importTemplate = async () => {
     if (!selection?.file) return;
     setBusy(true); setError(""); setMessage("");
@@ -83,36 +95,41 @@ export default function PrinterHistory({ printerId, storageAvailable, onTemplate
     finally { setBusy(false); }
   };
   const visible = jobs.filter(job => job.title.toLocaleLowerCase("de").includes(search.toLocaleLowerCase("de")));
-  return <div className="mt-4 rounded-md border border-border p-4">
-    <h3 className="font-bold">Druck aus der Historie auswählen</h3>
-    {selection ? <div className="mt-3 rounded-md bg-primary/5 p-3 text-sm">
+  return <div className="mt-3 rounded-md border border-border p-3">
+    {selection ? <div className="mb-2 rounded-md bg-primary/5 p-3 text-sm">
       <p className="text-xs font-bold uppercase text-primary">Für die Dauerschleife vorgemerkt</p>
       <p className="mt-1 break-words font-bold">{selection.job.title}</p>
       <p className="mt-1 text-muted-foreground">{date(selection.job.startTime)} · Platte {selection.job.plate} · {status(selection.job.status)}</p>
-      <p className="mt-2">{selection.file ? `Druckdatei bereit: ${selection.file.fileName}` : "Druckdatei fehlt noch — passende .gcode.3mf hinzufügen."}</p>
+      <p className="mt-2">{selection.file ? `Druckdatei bereit: ${selection.file.fileName}` : "Diesem Entwurf fehlt die Druckdatei."}</p>
+      {!selection.file && <Button size="chip" className="mr-2 mt-2" onClick={loadHistoryFile} disabled={busy || loading}>Druckdatei aus Historie laden</Button>}
       <Button kind="quiet" size="chip" className="mt-2" onClick={clear} disabled={busy}>Vormerkung entfernen</Button>
-    </div> : <p className="mt-2 text-sm text-muted-foreground">{loading ? "Historie wird geladen …" : "Noch kein Historiendruck vorgemerkt."}</p>}
-    <details className="mt-3">
-      <summary className="cursor-pointer text-sm font-semibold">{selection ? "Anderen Druck auswählen" : "Druckhistorie öffnen"}</summary>
-      <label className="mt-3 block text-sm">Geladene Drucke durchsuchen<input type="search" value={search} onChange={e => setSearch(e.target.value)} className={field} placeholder="Name des Drucks" /></label>
-      <ul className="mt-3 max-h-80 space-y-2 overflow-y-auto" aria-label="Druckhistorie dieses Druckers">
-        {visible.map(job => <li key={job.id}>
+    </div> : null}
+    <details>
+      <summary className="cursor-pointer font-bold">Druckhistorie</summary>
+      <label className="mt-2 block"><span className="sr-only">Geladene Drucke durchsuchen</span><input type="search" value={search} onChange={e => setSearch(e.target.value)} className={field} placeholder="Druck suchen …" /></label>
+      {loading && <p role="status" className="mt-2 text-sm text-muted-foreground">Historie wird geladen …</p>}
+      <ul className="mt-2 max-h-80 divide-y divide-border overflow-y-auto" aria-label="Druckhistorie dieses Druckers">
+        {visible.map(job => <li key={job.id} className="flex items-center gap-1">
+          <JobPreview url={job.imageUrl} title={job.title} />
           <button type="button" aria-pressed={selection?.job.id === job.id} disabled={busy || loading} onClick={() => choose(job)}
-            className={`w-full rounded-md border p-3 text-left text-sm disabled:opacity-50 ${selection?.job.id === job.id ? "border-primary bg-primary/10" : "border-border hover:bg-muted"}`}>
-            <span className="block break-words font-bold">{job.title}</span>
-            <span className="mt-1 block text-xs text-muted-foreground">{date(job.startTime)} · {status(job.status)} · Platte {job.plate}</span>
-            <span className="mt-1 block text-xs font-semibold text-primary">{selection?.job.id === job.id ? "Ausgewählt" : "Für Dauerschleife vormerken"}</span>
+            className="flex min-w-0 flex-1 items-center gap-2 rounded py-1.5 pl-1 text-left hover:bg-muted focus-visible:outline-offset-[-2px] disabled:opacity-50 aria-pressed:bg-primary/10">
+            <span className="min-w-0 flex-1">
+              <span className="block break-words text-sm font-bold">{job.title}</span>
+              <span className="block text-xs text-muted-foreground">{job.startTime ? new Date(job.startTime).toLocaleDateString("de-DE") : "Datum unbekannt"} · {status(job.status)}</span>
+            </span>
+            <span className="shrink-0 text-xs font-semibold text-primary">{selection?.job.id === job.id ? "Vorgemerkt" : "Vormerken"}</span>
           </button>
+          <InfoTip label={`Druckdetails zu ${job.title}`}>Start: {date(job.startTime)} · Platte {job.plate}</InfoTip>
         </li>)}
       </ul>
       {!loading && !visible.length && <p className="mt-3 text-sm text-muted-foreground">{search ? "Kein Treffer in den geladenen Drucken." : "Keine Einträge für diesen Drucker vorhanden."}</p>}
       <div className="mt-3 flex flex-wrap gap-2">
-        {nextOffset !== null && <Button size="small" onClick={() => load(nextOffset)} disabled={busy || loading}>Ältere Drucke laden</Button>}
-        <Button size="small" onClick={() => load()} disabled={busy || loading}>Historie aktualisieren</Button>
+        {nextOffset !== null && <Button size="chip" onClick={() => load(nextOffset)} disabled={busy || loading}>Ältere Drucke laden</Button>}
+        <Button size="chip" onClick={() => load()} disabled={busy || loading}>Historie aktualisieren</Button>
       </div>
     </details>
-    {selection && <details className="mt-4" key={selection.job.id} open={!selection.file}>
-      <summary className="cursor-pointer text-sm font-semibold">{selection.file ? "Druckdatei ersetzen" : "Druckdatei zur Auswahl hinzufügen"}</summary>
+    {selection && <details className="mt-4" key={selection.job.id}>
+      <summary className="cursor-pointer text-sm font-semibold">{selection.file ? "Druckdatei ersetzen" : "Druckdatei manuell hochladen"}</summary>
       <p className="mt-2 text-xs text-muted-foreground">In Bambu Studio slicen und als .gcode.3mf exportieren. Modell und Druckplatte werden beim Upload geprüft. Das passende Fach wird vor jedem Start anhand der Materialvorgabe neu gewählt.</p>
       <form onSubmit={upload}><fieldset disabled={busy} className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2">
         <label className="min-w-0 text-sm sm:col-span-2">Geslicte Druckdatei<input name="file" type="file" required accept=".3mf" className={field} /></label>

@@ -56,7 +56,7 @@ export async function getBridgeHealth(): Promise<{ connected: boolean; printers:
   }
 }
 
-export async function capturePrinterImage(printerId: string) {
+export async function capturePrinterImage(printerId: string, source: "manual-snapshot" | "camera-service" = "camera-service") {
   const nonce = randomUUID();
   const requestedAt = Date.now();
   const credentials = process.env.PRINTER_BRIDGE_FORWARD_CLOUD_LOGIN === "true" ? await getCameraCloudCredentials() : undefined;
@@ -77,7 +77,7 @@ export async function capturePrinterImage(printerId: string) {
   }
   const jpeg = await sharp(raw, { limitInputPixels: 12_000_000 }).resize({ width: 1920, withoutEnlargement: true }).jpeg({ quality: 90 }).toBuffer();
   // Display cache only: a cache failure must not replace or invalidate the fresh capture.
-  await saveLastPrinterPhoto(printerId, jpeg, capturedAt, "camera-service").catch(() => {
+  await saveLastPrinterPhoto(printerId, jpeg, capturedAt, source).catch(() => {
     console.error("Last printer photo could not be saved");
   });
   return { jpeg, capturedAt, hash: createHash("sha256").update(raw).digest("hex") };

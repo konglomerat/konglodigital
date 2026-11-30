@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { fetchPrinterMetadataCached } from "@/lib/bambu-cloud";
+import { fetchHistoryPrintArchive, fetchPrinterMetadataCached } from "@/lib/bambu-cloud";
 import { adminAutomationRequest, AutomationError } from "@/lib/printer-automation/auth";
 import { attachHistoryDraftFile, readHistoryDraft } from "@/lib/printer-automation/local-state";
 import { inspectPrintFile, readLimitedBody } from "@/lib/printer-automation/templates";
@@ -28,4 +28,23 @@ export const POST = (request: NextRequest) => adminAutomationRequest(request, as
   const metadata = inspectPrintFile(bytes, fileName, printer.model, plate);
   const selection = await attachHistoryDraftFile(printerId, taskId, bytes, { ...metadata, fileName, useAms, amsMapping: useAms ? amsMapping : [] });
   return NextResponse.json({ selection }, { status: 201 });
+});
+
+// Attach a verified cloud archive to the local draft only.
+export const PUT = (request: NextRequest) => adminAutomationRequest(request, async () => {
+  const printerId = request.nextUrl.searchParams.get("printerId");
+  const taskId = request.nextUrl.searchParams.get("taskId");
+  if (!printerId || !taskId) throw new AutomationError("Drucker und Historieneintrag fehlen.");
+  const draft = await readHistoryDraft(printerId);
+  if (!draft || draft.job.id !== taskId) throw new AutomationError("Die Historienauswahl wurde geändert. Bitte neu laden.", 409);
+  if (draft.file) return NextResponse.json({ selection: draft });
+  const printer = (await fetchPrinterMetadataCached()).find(p => p.id === printerId);
+  if (!printer) throw new AutomationError("Drucker nicht gefunden.", 404);
+  const archive = await fetchHistoryPrintArchive(printerId, taskId);
+  if (!archive) throw new AutomationError("Bambu stellt für diesen Auftrag keine geslicte 3MF-Druckdatei zum Download bereit.", 422);
+  const bytes = await readLimitedBody(archive.body, MAX_TEMPLATE_BYTES);
+  const fileName = `Druck-${taskId}-Platte-${archive.plate}.gcode.3mf`;
+  const metadata = inspectPrintFile(bytes, fileName, printer.model, archive.plate);
+  const selection = await attachHistoryDraftFile(printerId, taskId, bytes, { ...metadata, fileName, useAms: false, amsMapping: [] }, true);
+  return NextResponse.json({ selection });
 });

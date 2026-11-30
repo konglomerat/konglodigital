@@ -1,3 +1,5 @@
+import { unzipSync } from "fflate";
+import { storedTemplate, storedBytes } from "@/lib/printer-automation/template-choice";
 import { NextResponse, type NextRequest } from "next/server";
 import { fetchPrinterMetadataCached } from "@/lib/bambu-cloud";
 import { adminAutomationRequest, AutomationError } from "@/lib/printer-automation/auth";
@@ -28,4 +30,14 @@ export const POST = (request: NextRequest) => adminAutomationRequest(request, as
   const id = await savePrintTemplate(bytes, { printer_id: printerId, name,
     file_name: fileName, ...metadata, use_ams: useAms, ams_mapping: useAms ? amsMapping : [], created_by: userId });
   return NextResponse.json({ id }, { status: 201 });
+});
+
+export const GET = (request: NextRequest) => adminAutomationRequest(request, async () => {
+  const template = await storedTemplate(request.nextUrl.searchParams.get("id") ?? "");
+  const bytes = await storedBytes(template);
+  const paths = [`Metadata/plate_${template.plate}_small.png`, `Metadata/plate_${template.plate}.png`];
+  const entries = unzipSync(bytes, { filter: entry => paths.includes(entry.name) && entry.originalSize <= 4 * 1024 * 1024 });
+  const png = paths.map(name => entries[name]).find(image => image?.length);
+  if (!png) throw new AutomationError("Die Druckdatei enthält kein Vorschaubild für diese Platte.", 404);
+  return new NextResponse(new Uint8Array(png), { headers: { "Content-Type": "image/png", "X-Content-Type-Options": "nosniff" } });
 });

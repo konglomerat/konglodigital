@@ -142,6 +142,8 @@ function overviewRoute({ load, live, metadata, user = { id: 'u' }, roles = ['adm
     '@/lib/supabase/admin': {}, '@/lib/printer-automation/auth': authFor(user, roles),
     '@/lib/printer-automation/bridge': { getBridgeHealth: async () => ({ connected: false, printers: [], message: 'Not configured' }) },
     '@/lib/printer-automation/material': materials, '@/lib/printer-automation/decision': decisions,
+    '@/lib/printer-automation/print-monitor': { monitorSummary: async () => null },
+    '@/lib/printer-automation/template-choice': { preparedChoices: async () => [] },
     '@/lib/printer-automation/store': { loadAutomationData: load }, '@/lib/printer-automation/templates': {},
   }, { process: { env: {} } });
 }
@@ -204,7 +206,7 @@ test('cross-origin admin writes are rejected and worker secrets fail closed', as
 const auth = authFor({ id: 'u' }, ['admin']);
 const templates = compile('src/lib/printer-automation/templates.ts', { 'node:crypto': { createHash }, fflate, './auth': auth, './decision': decisions, './types': types });
 test('history is filtered per printer and a task from another printer cannot be selected', async () => {
-  let payload = { hits: [{ id: 123, deviceId: 'p1', title: 'Own', plateIndex: 3, amsMapping: [1, -1] }, { id: 456, deviceId: 'p2', title: 'Other' }], total: 22 };
+  let payload = { hits: [{ id: 123, deviceId: 'p1', title: 'Own', cover: 'https://example.test/plate.png', plateIndex: 3, amsMapping: [1, -1] }, { id: 456, deviceId: 'p2', title: 'Other' }], total: 22 };
   let requested;
   const cloud = compile('src/lib/bambu-cloud.ts', {
     'node:crypto': { randomUUID }, 'node:fs/promises': {}, 'node:path': {}, mqtt: {},
@@ -214,12 +216,29 @@ test('history is filtered per printer and a task from another printer cannot be 
   const page = await cloud.fetchPrinterHistory('p1');
   assert.equal(new URL(requested).searchParams.get('deviceId'), 'p1');
   assert.equal(page.jobs.length, 1); assert.equal(page.jobs[0].plate, 3);
+  assert.equal(page.jobs[0].imageUrl, 'https://example.test/plate.png');
   assert.equal(page.jobs[0].amsMapping[1], -1); assert.equal(page.nextOffset, 2);
   payload = { id: 456, deviceId: 'p2' };
   assert.equal(await cloud.fetchPrinterHistoryJob('p1', '456'), null);
   payload = { id: 999, deviceId: 'p1' };
   assert.equal(await cloud.fetchPrinterHistoryJob('p1', '456'), null);
   assert.equal(await cloud.fetchPrinterHistoryJob('p1', '../private'), null);
+});
+
+test('current previews follow the reported task and printer even when the cloud status lags', async () => {
+  const live = { task_id: '123', subtask_name: 'Part' };
+  const old = { task_id: '122', task_name: 'Part', thumbnail: 'https://example.test/old.png' };
+  let task = { id: 123, deviceId: 'p1', cover: 'https://example.test/current.png' };
+  const cloud = compile('src/lib/bambu-cloud.ts', {
+    'node:crypto': { randomUUID }, 'node:fs/promises': {}, 'node:path': {}, mqtt: {},
+    '@/lib/printer-automation/material': materials, 'next/cache': { unstable_cache: fn => fn }, '@/lib/supabase/admin': {},
+  }, { process: { env: {} }, fetch: async () => Response.json(task) },
+  '\nexport { currentTaskPreview }; storedTokensLoaded = true; tokenCache = { token: "test", expiresAt: Infinity };');
+  assert.equal(await cloud.currentTaskPreview('p1', live, old), task.cover);
+  task = { ...task, deviceId: 'other' };
+  assert.equal(await cloud.currentTaskPreview('p1', live, old), undefined);
+  assert.equal(await cloud.currentTaskPreview('p1', undefined, old), old.thumbnail);
+  assert.equal(await cloud.currentTaskPreview('p1', { subtask_name: 'Different' }, old), undefined);
 });
 
 test('history drafts and photos persist privately per printer; changed selections and old photos cannot overwrite newer data', async () => {
@@ -268,7 +287,7 @@ test('history, draft uploads and camera photos reject non-admin reads and writes
     '@/lib/printer-automation/local-state': {}, '@/lib/printer-automation/templates': {},
     '@/lib/printer-automation/photo-check': {}, '@/lib/printer-automation/bridge': {}, 'node:crypto': { createHash },
     '@/lib/printer-automation/types': types, '@/lib/printer-automation/save-template': {} };
-  for (const [file, methods] of [['history', ['GET', 'POST', 'DELETE']], ['history/file', ['POST']], ['history/import', ['POST']], ['photo', ['GET']], ['photo/check', ['POST']], ['camera', ['POST']]]) {
+  for (const [file, methods] of [['history', ['GET', 'POST', 'DELETE']], ['history/file', ['POST', 'PUT']], ['history/import', ['POST']], ['photo', ['GET']], ['photo/check', ['POST']], ['camera', ['POST']]]) {
     for (const [user, roles, code] of [[null, [], 401], [{ id: 'u' }, ['member'], 403]]) {
       const route = compile(`src/app/api/admin/printer-automation/${file}/route.ts`, {
         ...mocks, '@/lib/printer-automation/auth': authFor(user, roles),
@@ -276,6 +295,34 @@ test('history, draft uploads and camera photos reject non-admin reads and writes
       for (const method of methods) assert.equal((await route[method](request(method))).status, code);
     }
   }
+});
+
+test('a manual snapshot returns a fresh saved photo without starting the bed check', async () => {
+  const sources = [];
+  const checks = [];
+  let stored = { capturedAt: iso(now) };
+  const route = compile('src/app/api/admin/printer-automation/camera/route.ts', {
+    'next/server': { NextResponse }, 'node:crypto': { createHash },
+    '@/lib/printer-automation/auth': auth,
+    '@/lib/bambu-cloud': { fetchPrinterMetadataCached: async () => [printer] },
+    '@/lib/printer-automation/bridge': { capturePrinterImage: async (id, source) => {
+      sources.push([id, source]);
+      return { jpeg: Buffer.from('current frame'), capturedAt: iso(now) };
+    } },
+    '@/lib/printer-automation/photo-check': { checkSavedPrinterPhoto: async id => { checks.push(id); } },
+    '@/lib/printer-automation/local-state': { readPrinterPhotoView: async () => stored },
+  });
+  const post = query => route.POST({ ...request('POST'), nextUrl: new URL('https://app.test/?printerId=p1' + query) });
+  assert.equal((await post('&mode=snapshot')).data.photo, stored);
+  assert.deepEqual(sources, [['p1', 'manual-snapshot']]);
+  assert.deepEqual(checks, []);
+  assert.equal((await post('')).status, 200);
+  assert.deepEqual(sources[1], ['p1', 'camera-service']);
+  assert.deepEqual(checks, ['p1']);
+  stored = { capturedAt: iso(now - 1000) };
+  assert.equal((await post('&mode=snapshot')).status, 503);
+  stored = null;
+  assert.equal((await post('&mode=snapshot')).status, 503);
 });
 
 test('draft uploads reject a changed history selection, wrong printer model and unsliced project files', async () => {
@@ -296,6 +343,58 @@ test('draft uploads reject a changed history selection, wrong printer model and 
   assert.equal(saved, 0);
   assert.equal((await route.POST(uploadRequest('part.gcode.3mf', zip()))).status, 201);
   assert.equal(saved, 1);
+});
+test('history archive lookup binds profile and device, ignores absent G-code and downloads without account credentials', async () => {
+  const task = { id: '123', deviceId: 'p1', modelId: 'model', profileId: 456, plateIndex: 2 };
+  const file = 'https://s3.us-west-2.amazonaws.com/or-cloud-model-prod/archive.3mf';
+  const profile = { model_id: 'model', profile_id: '456', url: '', context: { plates: [{ index: 2, gcode: { url: '' } }] } };
+  const downloads = [];
+  const cloud = compile('src/lib/bambu-cloud.ts', {
+    'node:crypto': { randomUUID }, 'node:fs/promises': {}, 'node:path': {}, mqtt: {},
+    '@/lib/printer-automation/material': materials, 'next/cache': { unstable_cache: fn => fn }, '@/lib/supabase/admin': {},
+  }, { process: { env: {} }, fetch: async (url, init) => {
+    if (String(url) === file) { downloads.push(init); return new Response('archive'); }
+    assert.equal(new URL(url).hostname, 'api.bambulab.com');
+    return Response.json(String(url).includes('/my/task/') ? task : profile);
+  } }, '\nstoredTokensLoaded = true; tokenCache = { token: "test", expiresAt: Infinity };');
+  assert.equal(await cloud.fetchHistoryPrintArchive('p2', '123'), null);
+  assert.equal(await cloud.fetchHistoryPrintArchive('p1', '123'), null);
+  profile.url = 'https://example.test/wrong.3mf';
+  assert.equal(await cloud.fetchHistoryPrintArchive('p1', '123'), null);
+  profile.context.plates[0].gcode.url = file;
+  profile.profile_id = '999';
+  assert.equal(await cloud.fetchHistoryPrintArchive('p1', '123'), null);
+  profile.profile_id = '456';
+  const archive = await cloud.fetchHistoryPrintArchive('p1', '123');
+  assert.equal(archive.plate, 2);
+  assert.equal(downloads.length, 1);
+  assert.equal(downloads[0].headers, undefined);
+  assert.equal(downloads[0].redirect, 'error');
+});
+
+test('history import only attaches a matching sliced file to the selected draft', async () => {
+  let bytes, attachment;
+  const draft = { job: { id: '123' }, file: null };
+  const route = compile('src/app/api/admin/printer-automation/history/file/route.ts', {
+    'next/server': { NextResponse }, '@/lib/printer-automation/auth': auth,
+    '@/lib/printer-automation/types': types, '@/lib/printer-automation/templates': templates,
+    '@/lib/bambu-cloud': { fetchPrinterMetadataCached: async () => [{ id: 'p1', model: 'P2S' }],
+      fetchHistoryPrintArchive: async () => bytes && { body: new Blob([bytes]).stream(), plate: 1 } },
+    '@/lib/printer-automation/local-state': { readHistoryDraft: async () => draft,
+      attachHistoryDraftFile: async (...args) => { attachment = args; return draft; } },
+  });
+  const put = (id = '123') => route.PUT({ ...request('PUT'), nextUrl: new URL('https://app.test/?printerId=p1&taskId=' + id) });
+  assert.equal((await put('456')).status, 409);
+  assert.equal((await put()).status, 422);
+  bytes = zip('P1S');
+  assert.equal((await put()).status, 400);
+  bytes = zip('P2S', { 'Metadata/plate_1.gcode': new Uint8Array() });
+  assert.equal((await put()).status, 400);
+  assert.equal(attachment, undefined);
+  bytes = zip('P2S');
+  assert.equal((await put()).status, 200);
+  assert.equal(attachment[3].sha256, createHash('sha256').update(bytes).digest('hex'));
+  assert.equal(attachment[4], true);
 });
 const zip = (model = 'Bambu Lab P1S', files = {}) => fflate.zipSync({
   'Metadata/project_settings.config': fflate.strToU8(JSON.stringify({ printer_model: model })),
@@ -487,4 +586,84 @@ test('ordinary printer endpoint does not expose admin material inventory', async
   const result = (await route.GET()).data;
   assert.equal(result.printers[0].id, 'p1');
   assert.equal(result.printers[0].materialInventory, undefined);
+});
+
+test('prepared choices keep model-specific plate images and verify the slicer profile again on save', async () => {
+  const row = { id: 'demo-P2S', group: 'paper 7', part: 'Demo', model: 'Bambu Lab P2S',
+    ready: true, plate: 2, automationProfileSupported: true, file: 'demo.gcode.3mf' };
+  const bytes = Buffer.from(fflate.zipSync({
+    'Metadata/plate_2.gcode': Buffer.from('G28'),
+    'Metadata/project_settings.config': Buffer.from(JSON.stringify({ printer_model: row.model })),
+  }));
+  let saved;
+  const query = { select() { return this; }, eq() { return this; }, limit() { return this; },
+    async maybeSingle() { return { data: saved ? { id: 'saved' } : null }; } };
+  const registry = compile('src/lib/printer-automation/template-choice.ts', {
+    'node:fs/promises': { default: { readFile: async () => bytes } }, 'node:path': { default: path },
+    '@/lib/supabase/admin': { createSupabaseAdminClient: () => ({ from: () => query }) },
+    './auth': { AutomationError: Error }, './decision': decisions, './templates': templates, './types': types,
+    './save-template': { savePrintTemplate: async (_, spec) => { assert.equal(saved, undefined); saved = spec; return 'saved'; } },
+    './prepared-templates': { preparedDirectory: () => '/catalog', readPreparedTemplates: async () => [row, { ...row, ready: false }] },
+  });
+  const choices = await registry.preparedChoices();
+  assert.equal(choices.length, 1);
+  assert.match(choices[0].image, /id=demo-P2S&format=image/);
+  const target = { id: 'right', model: 'P2S' };
+  await assert.rejects(registry.resolveTemplate(choices[0].id, { ...target, model: 'P1S' }, 'user'));
+  assert.equal(await registry.resolveTemplate(choices[0].id, target, 'user'), 'saved');
+  assert.equal(saved.printer_id, 'right');
+  assert.equal(saved.plate, 2);
+  assert.equal(await registry.resolveTemplate(choices[0].id, target, 'user'), 'saved');
+  row.automationProfileSupported = false;
+  await assert.rejects(registry.resolveTemplate(choices[0].id, target, 'user'));
+  row.automationProfileSupported = true;
+  row.model = 'P1S';
+  await assert.rejects(registry.resolveTemplate(choices[0].id, { ...target, model: 'P1S' }, 'user'), /geslicet/);
+});
+
+test('camera monitor checks only live prints and retries the matching Telegram photo without repeating a continuous incident', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'print-monitor-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  let active = true, captures = 0, sent = 0, attempts = 0;
+  let verdict = 'failure';
+  const env = { PRINTER_AUTOMATION_DATA_DIR: directory,
+    PRINTER_TELEGRAM_BOT_TOKEN: 'test', PRINTER_TELEGRAM_CHAT_ID: '-1001234', PRINTER_TELEGRAM_THREAD_ID: '42' };
+  const jpeg = Buffer.from('demo camera frame');
+  const monitor = compile('src/lib/printer-automation/print-monitor.ts', {
+    'node:fs/promises': { default: fs }, 'node:path': { default: path }, 'node:crypto': { randomUUID },
+    '@/lib/bambu-cloud': { fetchPrintersFromCloud: async () => [
+      { ...printer, status: active ? 'printing' : 'paused', statusObservedAt: new Date().toISOString(), name: 'P2S', progress: 44, jobId: '7' },
+      { ...printer, id: 'idle', status: 'idle', statusObservedAt: new Date().toISOString() },
+      { ...printer, id: 'stale', status: 'printing', statusObservedAt: new Date(0).toISOString() },
+    ] },
+    '@/lib/openai': { createOpenAIClient: () => ({ responses: { create: async () => ({
+      status: 'completed', output_text: JSON.stringify({ state: verdict, reason: 'Bildbefund' }) }) } }) },
+    './bridge': { capturePrinterImage: async id => { assert.equal(id, printer.id); captures++; return { jpeg, capturedAt: new Date().toISOString() }; } },
+    './decision': decisions, './vision': { printerBedVisionModel: () => 'mock' },
+  }, { process: { env }, FormData, Blob, fetch: async (url, options) => {
+    assert.ok(url.endsWith('/sendPhoto'));
+    assert.equal(options.body.get('chat_id'), '-1001234');
+    assert.equal(options.body.get('message_thread_id'), '42');
+    assert.equal(await options.body.get('photo').text(), jpeg.toString());
+    assert.match(options.body.get('caption'), /P2S/);
+    if (++attempts === 1) return { ok: false };
+    sent++; return { ok: true, json: async () => ({ ok: true }) };
+  } });
+  await assert.rejects(monitor.monitorTick(), /Telegram/);
+  assert.equal((await monitor.monitorSummary()).pending, 1);
+  await Promise.all([monitor.monitorTick(), monitor.monitorTick()]);
+  assert.equal(sent, 1);
+  assert.equal(captures, 1);
+  const advance = async () => {
+    const file = path.join(directory, 'druckueberwachung', 'status.json');
+    const state = JSON.parse(await fs.readFile(file, 'utf8'));
+    await fs.writeFile(file, JSON.stringify({ ...state, startedAt: Date.now() - 900_000 }));
+    await monitor.monitorTick();
+  };
+  await advance();
+  assert.equal(captures, 2); assert.equal(sent, 1);
+  verdict = 'uncertain'; await advance(); assert.equal(sent, 1);
+  verdict = 'clear'; await advance(); assert.equal(sent, 1);
+  verdict = 'failure'; await advance(); assert.equal(sent, 2);
+  active = false; await advance(); assert.equal(captures, 5);
 });

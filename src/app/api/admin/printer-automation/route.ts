@@ -6,6 +6,8 @@ import { getBridgeHealth } from "@/lib/printer-automation/bridge";
 import { isFreshIdle } from "@/lib/printer-automation/decision";
 import { loadAutomationData } from "@/lib/printer-automation/store";
 import { readLimitedBody } from "@/lib/printer-automation/templates";
+import { monitorSummary } from "@/lib/printer-automation/print-monitor";
+import { preparedChoices, resolveTemplate } from "@/lib/printer-automation/template-choice";
 import type { AutomationOverview } from "@/lib/printer-automation/types";
 
 import { DEFAULT_MATERIAL, parseMaterialRequirement } from "@/lib/printer-automation/material";
@@ -13,7 +15,7 @@ import { DEFAULT_MATERIAL, parseMaterialRequirement } from "@/lib/printer-automa
 export const runtime = "nodejs";
 
 export const GET = (request: NextRequest) => adminAutomationRequest(request, async () => {
-  const [stored, status, bridge] = await Promise.allSettled([loadAutomationData(), fetchPrintersFromCloud(), getBridgeHealth()]);
+  const [stored, status, bridge, catalog, monitor] = await Promise.allSettled([loadAutomationData(), fetchPrintersFromCloud({ includeJobImages: true }), getBridgeHealth(), preparedChoices(), monitorSummary()]);
   const data = stored.status === "fulfilled" ? stored.value : { automations: [], templates: [], runs: [] };
   // A missing automation migration must not hide the independent printer status.
   const printers: AutomationOverview["printers"] = status.status === "fulfilled" ? status.value.map(({ serial, ...printer }) => {
@@ -23,7 +25,8 @@ export const GET = (request: NextRequest) => adminAutomationRequest(request, asy
     id, name, model, status: "unknown", progress: 0, statusSource: "unavailable", statusStale: true,
     updatedAt: new Date().toISOString(),
   }));
-  return NextResponse.json({ ...data, templates: data.templates.map(template => {
+  return NextResponse.json({ ...data, monitor: monitor.status === "fulfilled" ? monitor.value : null, preparedChoices: catalog.status === "fulfilled" ? catalog.value : [],
+    preparedChoicesUnavailable: catalog.status === "rejected", templates: data.templates.map(template => {
     const { storage_path, ...publicTemplate } = template;
     void storage_path;
     return publicTemplate;
@@ -41,16 +44,17 @@ export const PUT = (request: NextRequest) => adminAutomationRequest(request, asy
   const { printerId, templateId, mode, runs, acknowledge } = body;
   if (typeof printerId !== "string" || !["off", "observe", "armed"].includes(mode)
     || !Number.isInteger(runs) || runs < 1 || runs > 100
-    || (templateId !== null && (typeof templateId !== "string" || !/^[a-f0-9-]{36}$/i.test(templateId)))) {
+    || (templateId !== null && (typeof templateId !== "string" || !/^([a-f0-9-]{36}|local:[A-Za-z0-9-]{1,200})$/i.test(templateId)))) {
     throw new AutomationError("Ungültige Einstellungen.");
   }
   let material;
   try { material = parseMaterialRequirement(body.material ?? DEFAULT_MATERIAL); }
   catch { throw new AutomationError("Material, Farbe, Düse oder Zuführung sind ungültig."); }
   const printers = await fetchPrinterMetadataCached();
-  if (!printers.some(p => p.id === printerId)) throw new AutomationError("Drucker nicht gefunden.", 404);
+  const target = printers.find(p => p.id === printerId);
+  if (!target) throw new AutomationError("Drucker nicht gefunden.", 404);
   const db = createSupabaseAdminClient();
-  const { data: current, error } = await db.from("printer_automations").select("phase").eq("printer_id", printerId).maybeSingle();
+  const { data: current, error } = await db.from("printer_automations").select("phase,template_id").eq("printer_id", printerId).maybeSingle();
   if (error) throw error;
   if (mode !== "off" && current && current.phase !== "watching") {
     if (acknowledge !== true) throw new AutomationError("Bitte zuerst das Ergebnis des letzten Starts am Drucker prüfen.", 409);
@@ -63,8 +67,12 @@ export const PUT = (request: NextRequest) => adminAutomationRequest(request, asy
       throw new AutomationError("Echtbetrieb ist noch nicht verfügbar. Kamera- und Druckanbindung müssen eingerichtet und freigegeben sein.", 409);
     }
   }
-  const result = await db.rpc("configure_printer_automation", { p_printer: printerId, p_template: templateId,
+  let resolvedId = templateId;
+  if (templateId && !(mode === "off" && templateId === current?.template_id)) {
+    resolvedId = await resolveTemplate(templateId, target, userId);
+  }
+  const result = await db.rpc("configure_printer_automation", { p_printer: printerId, p_template: resolvedId,
     p_mode: mode, p_runs: runs, p_user: userId, p_acknowledge: acknowledge === true, p_material: material });
   if (result.error) throw new AutomationError("Einstellungen konnten nicht gespeichert werden. Vorlage und letzte Startfreigabe prüfen.", 409);
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, templateId: resolvedId });
 });

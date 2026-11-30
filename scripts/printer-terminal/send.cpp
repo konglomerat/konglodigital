@@ -1,0 +1,123 @@
+// Bambu Studio's authenticated cloud-print interface. Credentials arrive on stdin.
+// The probe performs login, subscription and a live status read only.
+#include <nlohmann/json.hpp>
+#include <cstring>
+using Json=nlohmann::json;
+#include "bambu_networking.hpp"
+#include <atomic>
+#include <chrono>
+#include <deque>
+#include <dlfcn.h>
+#include <iostream>
+#include <mutex>
+#include <thread>
+#include <unistd.h>
+
+using namespace std::chrono_literals;
+using Clock = std::chrono::steady_clock;
+static std::mutex callbacksLock;
+static std::deque<std::function<void()>> callbacks;
+static void pump() {
+    std::deque<std::function<void()>> ready;
+    { std::lock_guard<std::mutex> guard(callbacksLock); ready.swap(callbacks); }
+    for (auto &fn : ready) fn();
+
+    std::this_thread::sleep_for(25ms);
+}
+template<typename T> T api(void *lib, const char *name) {
+    void *p = dlsym(lib, name);
+    if (!p) std::_Exit(10);
+    return reinterpret_cast<T>(p);
+}
+static long long nowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+}
+static void diag(const char *key,int v) { dprintf(STDERR_FILENO,"TERMINAL %s %d\n",key,v); }
+int main(int argc, char **argv) {
+    alarm(145);
+    if (argc != 2 || (strcmp(argv[1],"probe") && strcmp(argv[1],"print"))) return 2;
+    const bool probe = !strcmp(argv[1],"probe");
+    std::string input;
+    if (!std::getline(std::cin,input)) return 2;
+    auto cfg=Json::parse(input,nullptr,false);
+    if (!cfg.is_object()) return 2;
+    const auto device=cfg.at("device").get<std::string>(), session=cfg.at("directory").get<std::string>();
+    const std::string version="02.08.02.61";
+    void *lib=dlopen("/sdk/libbambu_networking.so",RTLD_LOCAL|RTLD_NOW);
+    if (!lib) return 10;
+    if(api<std::string(*)()>(lib,"bambu_network_get_version")()!=BAMBU_NETWORK_AGENT_VERSION) return 10;
+    using Str=std::string;
+    auto start=api<int(*)(void*,BBL::PrintParams,BBL::OnUpdateStatusFn,BBL::WasCancelledFn,BBL::OnWaitFn)>(lib,"bambu_network_start_print");
+    auto agent=api<void*(*)(Str)>(lib,"bambu_network_create_agent")(session);
+    if (!agent) return 10;
+    api<int(*)(void*,Str)>(lib,"bambu_network_set_config_dir")(agent,session);
+    api<int(*)(void*)>(lib,"bambu_network_init_log")(agent);
+    api<int(*)(void*,BBL::OnHttpErrorFn)>(lib,"bambu_network_set_on_http_error_fn")(agent,[](unsigned code,Str){diag("http",code);});
+    api<int(*)(void*,Str,Str)>(lib,"bambu_network_set_cert_file")(agent,"/etc/ssl/certs","ca-certificates.crt");
+    api<int(*)(void*,std::map<Str,Str>)>(lib,"bambu_network_set_extra_http_header")(agent,
+      {{"X-BBL-Client-Name","BambuStudio"},{"X-BBL-Client-Type","slicer"},{"X-BBL-Client-Version",version},{"X-BBL-OS-Type","linux"},{"X-BBL-Language","en-US"}});
+    api<int(*)(void*,Str)>(lib,"bambu_network_set_country_code")(agent,"DE");
+    api<int(*)(void*,BBL::GetCountryCodeFn)>(lib,"bambu_network_set_get_country_code_fn")(agent,[]{return "DE";});
+    api<int(*)(void*,BBL::QueueOnMainFn)>(lib,"bambu_network_set_queue_on_main_fn")(agent,[](std::function<void()> fn){
+        std::lock_guard<std::mutex> guard(callbacksLock); callbacks.push_back(std::move(fn));
+    });
+    std::atomic<bool> connected{false}, idle{false}, sentStage{false};
+    std::atomic<long long> seen{0};
+    api<int(*)(void*,BBL::OnServerConnectedFn)>(lib,"bambu_network_set_on_server_connected_fn")(agent,[&](int rc,int reason){ diag("callback",rc);diag("reason",reason);connected=rc==0; });
+    BBL::OnMessageFn message=[&](Str id, Str report) {
+        if (id!=device) return;
+        auto root=Json::parse(report,nullptr,false);
+        if (!root.is_object() || !root.contains("print") || !root["print"].is_object()) return;
+        const auto &p=root["print"];
+        if (p.contains("gcode_state") && p["gcode_state"].is_string()) {
+            idle=p["gcode_state"]=="IDLE" || p["gcode_state"]=="FINISH";
+            seen=nowMs();
+        }
+        if (p.contains("print_error") && p["print_error"]!=0 && p["print_error"]!="0") idle=false;
+    };
+    api<int(*)(void*,BBL::OnMessageFn)>(lib,"bambu_network_set_on_message_fn")(agent,message);
+    api<int(*)(void*,BBL::OnMessageFn)>(lib,"bambu_network_set_on_user_message_fn")(agent,message);
+    diag("start",api<int(*)(void*)>(lib,"bambu_network_start")(agent));
+    diag("login",api<int(*)(void*,Str)>(lib,"bambu_network_change_user")(agent,cfg.at("login").get<std::string>()));
+    if (!api<bool(*)(void*)>(lib,"bambu_network_is_user_login")(agent)) std::_Exit(14);
+    diag("cert",api<int(*)(void*)>(lib,"bambu_network_update_cert")(agent));
+    for(int i=0;i<60;i++) pump();
+    diag("connect",api<int(*)(void*)>(lib,"bambu_network_connect_server")(agent));
+    auto deadline=Clock::now()+20s;
+    while (!connected && Clock::now()<deadline) pump();
+    if (!connected) std::_Exit(11);
+    api<void(*)(void*,bool)>(lib,"bambu_network_enable_multi_machine")(agent,true);
+    api<int(*)(void*,Str)>(lib,"bambu_network_start_subscribe")(agent,"app");
+    api<int(*)(void*,std::vector<Str>)>(lib,"bambu_network_add_subscribe")(agent,{device});
+    api<int(*)(void*,Str)>(lib,"bambu_network_set_user_selected_machine")(agent,device);
+    api<void(*)(void*,Str,bool)>(lib,"bambu_network_install_device_cert")(agent,device,false);
+    auto refresh=api<int(*)(void*,Str,Str,int,int)>(lib,"bambu_network_send_message");
+    auto poll=[&](){refresh(agent,device,R"({"pushing":{"sequence_id":"8001","command":"pushall","version":1,"push_target":1}})",0,0);};
+    for(int i=0; !seen && i<400; i++){if(i%80==0) poll(); pump();}
+    if (!seen) std::_Exit(12);
+    if (probe) std::_Exit(0);
+    if (!idle || nowMs()-seen>15000) std::_Exit(13);
+    BBL::PrintParams params{};
+    params.dev_id=device; params.dev_name=cfg.at("printerName").get<std::string>();
+    params.filename=cfg.at("file").get<std::string>(); params.config_filename=cfg.at("configFile").get<std::string>();
+    params.project_name=params.task_name=params.preset_name=cfg.at("job").get<std::string>();
+    params.plate_index=cfg.at("plate").get<int>(); params.connection_type="cloud";
+    params.print_type="from_normal"; params.task_use_ams=cfg.at("ams").get<bool>();
+    params.ams_mapping=cfg.at("mapping").get<std::string>(); params.ams_mapping_info=cfg.at("mappingInfo").get<std::string>();
+    params.ams_mapping2=cfg.at("mapping2").get<std::string>();
+    params.nozzles_info=cfg.at("nozzles").get<std::string>();
+    params.task_bed_leveling=true; params.task_flow_cali=true;
+    params.task_bed_type=cfg.at("bedType").get<std::string>();
+    params.use_ssl_for_ftp=params.use_ssl_for_mqtt=true;
+    std::atomic<bool> done{false};
+    int result=-1;
+    auto cancelled=[&](){return !sentStage && (!idle || nowMs()-seen>25000 || !connected);};
+    // The process boundary distinguishes preflight refusal from an ambiguous SDK result.
+    std::thread worker([&](){
+        result=start(agent,params,[&](int stage,int,Str){ if(stage==BBL::PrintingStageSending)sentStage=true; },
+                     cancelled,[](int,Str){return true;});
+        done=true;
+    });
+    for(int i=0;!done;i++){ if(i%160==0) poll();pump(); }
+    worker.join();std::_Exit(result==0?0:20);
+}

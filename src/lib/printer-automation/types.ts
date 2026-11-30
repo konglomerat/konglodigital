@@ -28,7 +28,7 @@ export type PrinterPhotoView = {
   url: string;
   sha256: string;
   capturedAt: string;
-  source: "camera-service" | "cloud-test";
+  source: "camera-service" | "cloud-test" | "manual-snapshot";
   check: PhotoBedCheck | null;
 };
 
@@ -81,7 +81,11 @@ export type AutomationRun = {
 };
 
 export type BridgePrinter = { id: string; camera: boolean; canStart: boolean };
+export type TemplateChoice = { id: string; name: string; model: string; plate: number; image: string; loopSupported: boolean };
 export type AutomationOverview = {
+  monitor: Awaited<ReturnType<typeof import("./print-monitor").monitorSummary>> | null;
+  preparedChoices: TemplateChoice[];
+  preparedChoicesUnavailable: boolean;
   printers: Omit<BambuPrinter, "serial">[];
   fetchedAt: string;
   storage: { available: boolean; message: string | null };

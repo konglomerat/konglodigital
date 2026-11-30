@@ -17,6 +17,8 @@ export interface BambuPrinter {
   status: PrinterStatus;
   progress: number;
   jobName?: string;
+  jobId?: string;
+  jobImageUrl?: string;
   statusDetail?: string;
   rawStatus?: string;
   remainingMinutes?: number;
