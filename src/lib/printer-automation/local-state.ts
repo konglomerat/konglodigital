@@ -48,7 +48,7 @@ export async function saveLastPrinterPhoto(printerId: string, jpeg: Buffer, capt
 }
 
 // Earlier verdicts used a different interpretation of build plate markings.
-const bedCheckFile = (printerId: string) => location(printerId, "bed-check-v3");
+const bedCheckFile = (printerId: string) => location(printerId, "bed-check-v4");
 
 export async function readPlateLogoReference(printerId: string): Promise<Buffer | null> {
   const file = path.join(root(), `${key(printerId)}-plate-logo.jpg`);

@@ -30,7 +30,7 @@ export function observeIdle(automation: Automation, printer: BambuPrinter | unde
 
 export function isClearBed(verdict: BedVerdict) {
   return verdict.state === "empty" && Number.isFinite(verdict.confidence)
-    && verdict.confidence >= 0.98 && verdict.confidence <= 1
+    && verdict.confidence >= 0.95 && verdict.confidence <= 1
     && verdict.fullBedVisible === true && verdict.platePresent === true
     && verdict.personOrHandVisible === false;
 }

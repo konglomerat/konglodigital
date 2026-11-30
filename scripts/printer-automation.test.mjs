@@ -145,8 +145,8 @@ test('cached, cloud-only, stale, missing and non-idle status never starts the ti
   assert.equal(decisions.isFreshIdle(undefined, now), false);
 });
 test('bed decisions fail closed for low confidence, invisible plate, hands and invalid values', () => {
-  assert.equal(decisions.isClearBed(empty), true);
-  for (const patch of [{ state: 'occupied' }, { state: 'uncertain' }, { confidence: .97 }, { confidence: NaN }, { confidence: 2 },
+  assert.equal(decisions.isClearBed({ ...empty, confidence: 0.95 }), true);
+  for (const patch of [{ state: 'occupied' }, { state: 'uncertain' }, { confidence: .949 }, { confidence: NaN }, { confidence: 2 },
     { fullBedVisible: false }, { platePresent: false }, { personOrHandVisible: true }]) assert.equal(decisions.isClearBed({ ...empty, ...patch }), false);
 });
 test('two distinct recent captures separated by 20 seconds are needed', () => {
@@ -554,7 +554,7 @@ test('optical status never presents old, mismatched or inconclusive photos as cu
   assert.equal(photoBedStatus({ ...photo, sha256: 'new' }, now).result, null);
   assert.equal(photoBedStatus({ ...photo, capturedAt: iso(now + 1_000) }, now).result, null);
   assert.equal(photoBedStatus(null, now).current, null);
-  for (const patch of [{ confidence: 0.97 }, { fullBedVisible: false }, { platePresent: false }, { personOrHandVisible: true }, { state: 'uncertain' }]) {
+  for (const patch of [{ confidence: 0.949 }, { fullBedVisible: false }, { platePresent: false }, { personOrHandVisible: true }, { state: 'uncertain' }]) {
     assert.equal(photoBedStatus({ ...photo, check: { ...check, verdict: { ...empty, ...patch } } }, now).current, 'uncertain');
   }
   assert.equal(photoBedStatus({ ...photo, check: { ...check, verdict: { ...empty, state: 'occupied' } } }, now).current, 'occupied');

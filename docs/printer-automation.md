@@ -80,8 +80,7 @@ Bewegung aus und funktioniert auch ohne die Automatik-Datenbank.
 
 Entwürfe, zugeordnete Dateien und letzte Fotos liegen im serverseitigen Verzeichnis
 `PRINTER_AUTOMATION_DATA_DIR` (lokal `.data/printer-automation`, von Git ausgeschlossen).
-Dateien werden atomar und mit Modus `0600` geschrieben. Der Druck-Worker liest
-dieses Verzeichnis nicht. Für ein Deployment muss es als **privates persistentes
+Dateien werden atomar und mit Modus `0600` geschrieben. Der Druck-Worker liest hier den bestätigten Logo-Vergleichsausschnitt des jeweiligen Druckers. Für ein Deployment muss es als **privates persistentes
 Volume** bereitgestellt werden; bei mehreren Web-Instanzen müssen sie denselben
 Speicher nutzen. Die Auswahl ist daher serverweit und bleibt bei einem Browser-
 Neuladen erhalten, aber ein flüchtiges Container-Dateisystem wäre ungeeignet.
@@ -98,7 +97,7 @@ und Quoten sind vor größerem Dauerbetrieb noch zu ergänzen.
 - Zwei unterschiedliche, aktuelle Kameraaufnahmen im Abstand von mindestens
   20 Sekunden. OpenAI muss beide als frei erkennen: Platte vorhanden,
   vollständiges Bett sichtbar, keine Teile/Filamentreste/Hände, Konfidenzwert
-  mindestens 0,98. Dieser Modellwert ist keine kalibrierte Fehlerwahrscheinlichkeit.
+  mindestens 0,95. Flache Logo- und Gebrauchsspuren gelten als freie Fläche. Dieser Modellwert ist keine kalibrierte Fehlerwahrscheinlichkeit.
 - Testbetrieb, begrenzte Druckserien (1–100), erneute Statusprüfung vor jedem
   Start, Datenbank-Leases, Versionsprüfung gegen zwischenzeitliches Ausschalten,
   dauerhafte Startreservierung und Ausführungsprotokoll.
