@@ -407,7 +407,7 @@ Weitere Profile im Projekt sind zulässig. Die Automatik prüft Materialtyp, Far
 Filament-Preset, Düsengröße und die in Bambu Studio festgelegte Werkzeugzuordnung.
 Beim H2D unterstützt sie Platten mit einem verwendeten Filament, fester Zuordnung
 zu einem der beiden Extruder und Zuführung über ein klassisches Vierfach-AMS.
-Beide installierten Düsen müssen zum Slice passen.
+Der Durchmesser der zugeordneten Düse muss zum Slice passen. Die unbenutzte Düse kann einen anderen Durchmesser haben.
 
 Der Startadapter erstellt die AMS-Zuordnung für die Filamentnummer der Platte.
 Der native Sender prüft unmittelbar vor dem Start den Leerlauf, die erwartete Spule,

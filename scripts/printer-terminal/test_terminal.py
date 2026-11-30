@@ -9,7 +9,7 @@ from terminal import Refusal, material_plan
 
 
 class MaterialMapping(unittest.TestCase):
-    def plan(self, dual=False, wrong_tool=False, stale=False):
+    def plan(self, dual=False, wrong_tool=False, stale=False, right=False, left_diameter=0.4, right_diameter=0.4):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "test.gcode.3mf"
             with zipfile.ZipFile(f, "w") as archive:
@@ -22,8 +22,8 @@ class MaterialMapping(unittest.TestCase):
                 archive.writestr("Metadata/project_settings.config", json.dumps(config))
                 archive.writestr(
                     "Metadata/slice_info.config",
-                    """<config><plate>
-                  <metadata key="index" value="1"/><metadata key="filament_maps" value="1 1"/>
+                    f"""<config><plate>
+                  <metadata key="index" value="1"/><metadata key="filament_maps" value="1 {2 if right else 1}"/>
                   <metadata key="enable_filament_dynamic_map" value="false"/><metadata key="nozzle_volume_type" value="0 0"/>
                   <filament id="2" tray_info_idx="GFG03" type="PETG" color="#000000" used_g="5"/></plate></config>""",
                 )
@@ -36,8 +36,8 @@ class MaterialMapping(unittest.TestCase):
                     if stale
                     else datetime.now(timezone.utc).isoformat(),
                     "nozzles": [
-                        {"extruder": 0, "diameter": 0.4},
-                        {"extruder": 1, "diameter": 0.4},
+                        {"extruder": 0, "diameter": right_diameter},
+                        {"extruder": 1, "diameter": left_diameter},
                     ],
                     "slots": [
                         {
@@ -47,7 +47,7 @@ class MaterialMapping(unittest.TestCase):
                             "loaded": False,
                             "source": "ams",
                             "profile": "GFG03",
-                            "extruder": int(dual) ^ int(wrong_tool),
+                            "extruder": int(dual and not right) ^ int(wrong_tool),
                             "nozzle": 0.4,
                             "color": "161616",
                             "label": "AMS 2 / Fach 2",
@@ -68,6 +68,13 @@ class MaterialMapping(unittest.TestCase):
         )
         with self.assertRaises(Refusal):
             self.plan(dual=True, wrong_tool=True)
+
+    def test_h2d_checks_only_the_tool_used_by_the_plate(self):
+        plan = self.plan(dual=True, right=True, left_diameter=0.8)
+        self.assertEqual(json.loads(plan["mappingInfo"])[1]["nozzleId"], 0)
+        self.assertEqual({n["id"]: n["diameter"] for n in json.loads(plan["nozzles"])}, {0: 0.4, 1: 0.8})
+        with self.assertRaises(Refusal):
+            self.plan(dual=True, right=True, right_diameter=0.8)
 
     def test_expired_inventory_cannot_start(self):
         with self.assertRaises(Refusal):

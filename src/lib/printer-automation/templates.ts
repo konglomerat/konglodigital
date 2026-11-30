@@ -45,7 +45,8 @@ export function inspectPrintFile(bytes: Uint8Array, fileName: string, expectedMo
 }
 
 type SliceFilament = { id: string; used_g?: string; used_m?: string; tray_info_idx: string; type: string; color: string };
-type SlicePlate = { metadata: { key: string; value: string }[]; filament?: SliceFilament[] };
+type SlicePlate = { metadata: { key: string; value: string }[]; filament?: SliceFilament[];
+  nozzle?: { extruder_id: string; nozzle_diameter: string; volume_type: string }[] };
 
 export function plateMaterial(bytes: Uint8Array, model: string, plate: number) {
   const entries = unzipSync(bytes, { filter: entry => ["Metadata/project_settings.config", "Metadata/slice_info.config"].includes(entry.name)
@@ -61,7 +62,7 @@ export function plateMaterial(bytes: Uint8Array, model: string, plate: number) {
   const xml = entries["Metadata/slice_info.config"];
   if (xml) {
     const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "", processEntities: false,
-      isArray: name => ["plate", "metadata", "filament"].includes(name) });
+      isArray: name => ["plate", "metadata", "filament", "nozzle"].includes(name) });
     const parsed: SlicePlate[] = parser.parse(strFromU8(xml)).config?.plate ?? [];
     const selected = parsed.filter(p => p.metadata?.some(m => m.key === "index" && m.value === String(plate)));
     if (selected.length !== 1) return null;
@@ -76,13 +77,14 @@ export function plateMaterial(bytes: Uint8Array, model: string, plate: number) {
       const metadata = Object.fromEntries(selected[0].metadata.map(m => [m.key, m.value]));
       const tool = metadata.filament_maps?.trim().split(/\s+/)[index];
       if (!["1", "2"].includes(tool) || metadata.enable_filament_dynamic_map !== "false"
-        || metadata.nozzle_volume_type?.trim().split(/\s+/).join(" ") !== "0 0") return null;
+        || metadata.nozzle_volume_type?.trim().split(/\s+/)[Number(tool) - 1] !== "0") return null;
+      if (selected[0].nozzle?.some(n => n.extruder_id !== tool || Number(n.nozzle_diameter) !== diameters[Number(tool) - 1]
+        || n.volume_type !== "Standard")) return null;
       extruder = tool === "1" ? 1 : 0;
     }
   } else if (dual || profiles.length !== 1) return null;
   if (!profiles[index] || !types[index]) return null;
-  return { extruder, color, profile: String(profiles[index]), type: String(types[index]), nozzle: diameters[dual ? 1 - extruder : 0],
-    nozzles: diameters.map((diameter, i) => ({ extruder: dual ? 1 - i : i, diameter })) };
+  return { extruder, color, profile: String(profiles[index]), type: String(types[index]), nozzle: diameters[dual ? 1 - extruder : 0] };
 }
 
 export function validatePrintMaterial(bytes: Uint8Array, fileName: string, model: string, plate: number,

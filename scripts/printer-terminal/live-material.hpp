@@ -30,19 +30,22 @@ inline bool matchesLiveSlot(const nlohmann::json &report, const nlohmann::json &
     try {
         const bool dual = !expectedNozzles.empty();
         if (dual) {
-            if (slot.at("source") != "ams" || expectedNozzles.size() != 2) return false;
+            if (slot.at("source") != "ams") return false;
             const auto &device = report.at("device");
-            for (const auto &expected : expectedNozzles) {
-                bool installed = false;
-                for (const auto &tool : device.at("extruder").at("info")) {
-                    if (tool.at("id") != expected.at("id") || !(tool.at("info").get<int>() & 8)) continue;
-                    for (const auto &nozzle : device.at("nozzle").at("info")) {
-                        if (nozzle.at("id") == tool.at("hnow") && equalNumber(nozzle.at("diameter"), expected.at("diameter").get<double>()))
-                            installed = true;
-                    }
+            const auto &active = slot.at("extruder");
+            const auto diameter = slot.at("nozzle").get<double>();
+            if (std::none_of(expectedNozzles.begin(), expectedNozzles.end(), [&](const Json &n) {
+                return n.at("id") == active && equalNumber(n.at("diameter"), diameter);
+            })) return false;
+            bool installed = false;
+            for (const auto &tool : device.at("extruder").at("info")) {
+                if (tool.at("id") != active || !(tool.at("info").get<int>() & 8)) continue;
+                for (const auto &nozzle : device.at("nozzle").at("info")) {
+                    if (nozzle.at("id") == tool.at("hnow") && equalNumber(nozzle.at("diameter"), diameter))
+                        installed = true;
                 }
-                if (!installed) return false;
             }
+            if (!installed) return false;
         } else if (!equalNumber(report.at("nozzle_diameter"), slot.at("nozzle").get<double>())) return false;
         const auto &ams = report.at("ams");
         if (slot.at("source") == "external")

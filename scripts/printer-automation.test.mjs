@@ -613,6 +613,9 @@ test('H2D uses the filament consumed on the selected plate and its fixed physica
   assert.equal(layout.extruder, 0); assert.equal(layout.nozzle, 0.4);
   assert.equal(templates.validatePrintMaterial(b, 'part.gcode.3mf', model, 1, materials.DEFAULT_MATERIAL, slot), null);
   assert.ok(templates.validatePrintMaterial(b, 'part.gcode.3mf', model, 1, materials.DEFAULT_MATERIAL, { ...slot, extruder: 1 }));
+  const slicedNozzle = tool => `<nozzle extruder_id="${tool}" nozzle_diameter="0.4" volume_type="Standard"/>`;
+  assert.deepEqual(templates.plateMaterial(build('1 2', 'false', slicedNozzle('2')), model, 1), layout);
+  assert.equal(templates.plateMaterial(build('1 2', 'false', slicedNozzle('1') + slicedNozzle('2')), model, 1), null);
   assert.equal(templates.plateMaterial(build('1 0'), model, 1), null);
   assert.equal(templates.plateMaterial(build('1 2', 'true'), model, 1), null);
   assert.equal(templates.plateMaterial(build('1 2', 'false', '<filament id="1" used_m="1"/>'), model, 1), null);

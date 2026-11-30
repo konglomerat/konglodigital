@@ -160,10 +160,8 @@ export async function runAutomationTick() {
       }
       const layout = plateMaterial(bytes, template.model, template.plate);
       const inventory = finalPrinter?.materialInventory;
-      const nozzlesMatch = layout && layout.nozzles.every(n => inventory?.nozzles.some(installed =>
-        installed.extruder === n.extruder && installed.diameter === n.diameter));
-      if (!nozzlesMatch) {
-        await save({ clear_since: null, last_message: "Werkzeugzuordnung oder installierte Düsen passen nicht zur geslicten Platte." });
+      if (!layout || !inventory?.nozzles.some(n => n.extruder === layout.extruder && n.diameter === layout.nozzle)) {
+        await save({ clear_since: null, last_message: "Die für diese Platte vorgesehene Düse ist nicht bestätigt." });
         return { printerId, result: "material-recheck-failed" };
       }
       const compatible = inventory && { ...inventory, slots: inventory.slots.filter(s => s.extruder === layout.extruder

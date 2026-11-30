@@ -125,18 +125,19 @@ def material_plan(file, plate, inventory):
     dual = cfg["printer_model"].upper().endswith("H2D")
     nozzle_info = []
     maps = metadata.get("filament_maps", "").split()
+    used_tools = set()
+    volumes = metadata.get("nozzle_volume_type", "").split()
     if dual:
         if (
             len(diameters) != 2
             or metadata.get("enable_filament_dynamic_map") != "false"
-            or metadata.get("nozzle_volume_type", "").split() != ["0", "0"]
+            or len(volumes) != 2
         ):
             raise Refusal("Werkzeugzuordnung in Bambu Studio")
         installed = {n["extruder"]: n["diameter"] for n in inventory.get("nozzles", [])}
-        for index, diameter in enumerate(diameters):
-            physical = 1 - index
-            if installed.get(physical) != diameter:
-                raise Refusal("Duesen am H2D pruefen")
+        for physical, diameter in sorted(installed.items(), reverse=True):
+            if physical not in (0, 1) or diameter not in (0.2, 0.4, 0.6, 0.8):
+                raise Refusal("Unbekannte Duese am H2D")
             nozzle_info.append(
                 {
                     "id": physical,
@@ -171,6 +172,11 @@ def material_plan(file, plate, inventory):
             raise Refusal("Werkzeugzuordnung unklar")
         extruder = (1 if maps[i] == "1" else 0) if dual else 0
         nozzle = diameters[1 - extruder] if dual else diameters[0]
+
+        if dual:
+            if installed.get(extruder) != nozzle or volumes[1 - extruder] != "0":
+                raise Refusal("Aktive Duese am H2D pruefen")
+            used_tools.add((maps[i], nozzle, "Standard"))
 
         def matches(s):
             rgb = s.get("color", "").upper()
@@ -214,6 +220,11 @@ def material_plan(file, plate, inventory):
         }
         if dual:
             info[i]["nozzleId"] = extruder
+    if dual:
+        sliced_tools = {(n.get("extruder_id"), float(n.get("nozzle_diameter", "0")), n.get("volume_type"))
+                        for n in plates[0].findall("nozzle")}
+        if sliced_tools and sliced_tools != used_tools:
+            raise Refusal("Widerspruechliche Werkzeugzuordnung auf der Platte")
     bed = {
         "Textured PEI Plate": "textured_plate",
         "Cool Plate": "cool_plate",
