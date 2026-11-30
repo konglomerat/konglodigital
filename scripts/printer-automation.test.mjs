@@ -638,22 +638,25 @@ test('camera monitor checks only live prints and retries the matching Telegram p
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   let active = true, captures = 0, sent = 0, attempts = 0;
   let observation = 'spaghetti';
+  let model = 'Bambu Lab A1 mini', jobId = '7', onWait = () => {};
+  const waits = [];
   const env = { PRINTER_AUTOMATION_DATA_DIR: directory,
     PRINTER_TELEGRAM_BOT_TOKEN: 'test', PRINTER_TELEGRAM_CHAT_ID: '-1001234', PRINTER_TELEGRAM_THREAD_ID: '42' };
-  const jpeg = Buffer.from('demo camera frame');
+  let jpeg;
   const monitor = compile('src/lib/printer-automation/print-monitor.ts', {
     'node:fs/promises': { default: fs }, 'node:path': { default: path }, 'node:crypto': { randomUUID },
+    'node:timers/promises': { setTimeout: async ms => { waits.push(ms); onWait(); } },
     '@/lib/bambu-cloud': { fetchPrintersFromCloud: async () => [
-      { ...printer, status: active ? 'printing' : 'paused', statusObservedAt: new Date().toISOString(), name: 'Werkstattdrucker', model: 'Bambu Lab A1 mini', progress: 44, jobId: '7' },
+      { ...printer, status: active ? 'printing' : 'paused', statusObservedAt: new Date().toISOString(), name: 'Werkstattdrucker', model, progress: 44, jobId },
       { ...printer, id: 'idle', status: 'idle', statusObservedAt: new Date().toISOString() },
       { ...printer, id: 'stale', status: 'printing', statusObservedAt: new Date(0).toISOString() },
     ] },
     '@/lib/openai': { createOpenAIClient: () => ({ responses: { create: async request => {
-      assert.match(request.input[0].content, /Y-Achse/);
-      assert.deepEqual([...request.text.format.schema.properties.observation.enum], ['normal', 'uncertain', 'spaghetti', 'detached_part', 'shifted_layers']);
+      assert.equal(request.input[0].content.includes('Y-Achse'), model.includes('A1'));
+      assert.deepEqual([...request.text.format.schema.properties.observation.enum], ['normal', 'poor_visibility', 'uncertain', 'spaghetti', 'detached_part', 'shifted_layers']);
       return { status: 'completed', output_text: JSON.stringify({ observation, reason: 'Bildbefund' }) };
     } } }) },
-    './bridge': { capturePrinterImage: async id => { assert.equal(id, printer.id); captures++; return { jpeg, capturedAt: new Date().toISOString() }; } },
+    './bridge': { capturePrinterImage: async id => { assert.equal(id, printer.id); jpeg = Buffer.from('camera frame ' + ++captures); return { jpeg, capturedAt: new Date().toISOString() }; } },
     './decision': decisions, './vision': { printerBedVisionModel: () => 'mock' },
   }, { process: { env }, FormData, Blob, fetch: async (url, options) => {
     assert.ok(url.endsWith('/sendPhoto'));
@@ -684,4 +687,35 @@ test('camera monitor checks only live prints and retries the matching Telegram p
   observation = 'tilted_bed'; await advance(); assert.equal(sent, 2);
   observation = 'detached_part'; await advance(); assert.equal(sent, 3);
   active = false; await advance(); assert.equal(captures, 8);
+  assert.deepEqual(waits, []);
+
+  active = true;
+  observation = 'poor_visibility';
+  await advance();
+  assert.equal(captures, 10); assert.equal(sent, 3);
+  assert.deepEqual(waits, [15_000]);
+  await monitor.monitorTick();
+  assert.equal(captures, 10);
+
+  onWait = () => { observation = 'normal'; };
+  await advance();
+  assert.equal((await monitor.monitorSummary()).checks[printer.id].result, 'Unauffällig');
+  observation = 'poor_visibility';
+  onWait = () => { observation = 'spaghetti'; };
+  await advance();
+  assert.equal(captures, 14); assert.equal(sent, 4);
+
+  observation = 'poor_visibility';
+  onWait = () => { jobId = '8'; };
+  await advance();
+  assert.equal(captures, 15);
+  onWait = () => { active = false; };
+  await advance();
+  assert.equal(captures, 16);
+
+  active = true;
+  model = 'P2S';
+  await advance();
+  assert.equal(captures, 17); assert.equal(waits.length, 5);
+  assert.equal(sent, 4);
 });
