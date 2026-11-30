@@ -1,14 +1,15 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { printerTelegramKeyboard, telegramConfig } from "@/lib/printer-automation/print-monitor";
+import { warningControl } from "@/lib/printer-automation/telegram-control";
 import { readLimitedBody } from "@/lib/printer-automation/templates";
 
 export const runtime = "nodejs";
 
 type Button = { callback_data?: string };
-type Callback = { id?: string; data?: string; from?: { is_bot: boolean }; message?: {
+type Callback = { id?: string; data?: string; from?: { is_bot: boolean; id?: number }; message?: {
   chat?: { id: number }; from?: { id: number }; message_thread_id?: number; message_id?: number;
-  text?: string; reply_markup?: { inline_keyboard?: Button[][] };
+  caption?: string; text?: string; reply_markup?: { inline_keyboard?: Button[][] };
 } };
 
 export async function POST(request: Request) {
@@ -27,13 +28,15 @@ export async function POST(request: Request) {
   const answer = (text: string) => Response.json({ method: "answerCallbackQuery", callback_query_id: query.id, text });
   const message = query.message;
   const match = /^clear:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}):([1-9]\d{0,15})$/.exec(query.data ?? "");
-  if (!match || !Number.isSafeInteger(Number(match[2])) || query.from?.is_bot !== false
+  if (query.from?.is_bot !== false
     || String(message?.chat?.id) !== config.chatId || message?.message_thread_id !== config.threadId
-    || String(message.from?.id) !== config.token.split(":")[0] || !message.message_id || !message.text
+    || String(message.from?.id) !== config.token.split(":")[0] || !message.message_id || !(message.text || message.caption)
     || !message.reply_markup?.inline_keyboard?.some(row => row.some(button => button.callback_data === query.data))) {
-    return answer("Diese Meldung gehört zu keiner aktuellen Abräumaufforderung.");
+    return answer("Diese Schaltfläche gehört zu keiner gültigen Druckermeldung.");
   }
 
+  if (query.data?.startsWith("pc:")) return warningControl(config, query.data, query.from.id!, query.id, { ...message, message_id: message.message_id });
+  if (!match || !Number.isSafeInteger(Number(match[2])) || !message.text) return answer("Unbekannte Aktion.");
   const { data: accepted, error } = await createSupabaseAdminClient().rpc("request_printer_clearance_check", {
     p_run: match[1], p_revision: Number(match[2]),
   });

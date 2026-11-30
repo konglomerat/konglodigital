@@ -1,5 +1,6 @@
 import { fetchPrinterMetadataCached } from "@/lib/bambu-cloud";
 import { loadAutomationData } from "@/lib/printer-automation/store";
+import JobPreview from "../JobPreview";
 import TemplateUpload from "./TemplateUpload";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -25,8 +26,13 @@ export default async function PreparedTemplatesPage() {
     <TemplateUpload printers={printers} unavailable={unavailable} />
     {Boolean(stored?.templates.length) && <section>
       <h2 className="mb-2 text-xl font-bold">Hinterlegte Druckvorlagen</h2>
-      <ul className="space-y-2 text-sm">{stored?.templates.map(t => <li key={t.id}>
-        <strong>{t.name}</strong> · {t.file_name} · Platte {t.plate} · {t.model}
+      <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{stored?.templates.filter((t, i, all) =>
+        all.findIndex(v => v.name === t.name && v.model === t.model && v.plate === t.plate && v.sha256 === t.sha256) === i
+      ).map(t => <li key={t.id} className="flex items-center gap-3 rounded-md border border-border p-3">
+        <JobPreview url={`/api/admin/printer-automation/templates?id=${t.id}`} title={t.name} />
+        <div className="min-w-0"><strong>{t.name}</strong><details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer">{t.model} · Platte {t.plate}</summary><p className="break-all">{t.file_name}</p>
+        </details></div>
       </li>)}</ul>
     </section>}
     {!templates.length && <p>Hier sind noch keine lokalen Vorlagen hinterlegt.</p>}

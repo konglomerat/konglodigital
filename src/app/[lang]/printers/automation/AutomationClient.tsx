@@ -3,12 +3,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Button from "@/components/knglmrt/Button";
 import PageTitle from "../../components/PageTitle";
 import type { Automation, AutomationOverview, TemplateChoice } from "@/lib/printer-automation/types";
-import { currentPrint, loopPhase, printerStatusLabels } from "@/lib/printer-automation/presentation";
+import { currentPrint, displayJobName, loopPhase, printerStatusLabels } from "@/lib/printer-automation/presentation";
 import { automationApi as api } from "./api";
 import { normalizePrinterModel } from "@/lib/printer-automation/decision";
 import { usesNativeDetection } from "@/lib/printer-automation/native-detection";
 import TemplatePicker from "./TemplatePicker";
-import InfoTip from "./InfoTip";
 import { TooltipProvider } from "../../components/ui/tooltip";
 import JobPreview from "./JobPreview";
 import LastPhoto from "./LastPhoto";
@@ -30,15 +29,21 @@ function PrinterCard({ printer, automation, overview, refresh, now, snapshot, ca
 }) {
   const model = normalizePrinterModel(printer.model);
   const templates = overview.templates.filter(t => model && normalizePrinterModel(t.model) === model);
-  const choices: TemplateChoice[] = [
-    ...overview.preparedChoices.filter(t => model && normalizePrinterModel(t.model) === model),
-    ...templates.map(t => ({ id: t.id, model: t.model, name: t.name, plate: t.plate, loopSupported: true,
-      image: `/api/admin/printer-automation/templates?id=${encodeURIComponent(t.id)}` })),
-  ];
   const draftKey = `printer-automation:template:${printer.id}`;
   const [draft, setDraft] = useState<string | null>(() => {
     try { return window.localStorage.getItem(draftKey); } catch { return null; }
   });
+  const distinct = new Map<string, typeof templates[number]>();
+  for (const template of templates) {
+    const key = JSON.stringify([template.sha256, template.plate, template.name]);
+    const current = distinct.get(key);
+    if (!current || template.id === draft || (current.id !== draft && template.id === automation?.template_id)) distinct.set(key, template);
+  }
+  const choices: TemplateChoice[] = [
+    ...overview.preparedChoices.filter(t => model && normalizePrinterModel(t.model) === model),
+    ...Array.from(distinct.values()).map(t => ({ id: t.id, model: t.model, name: t.name, plate: t.plate, loopSupported: true,
+      image: `/api/admin/printer-automation/templates?id=${encodeURIComponent(t.id)}` })),
+  ];
   const selectTemplate = (id: string | null) => {
     setDraft(id);
     try {
@@ -49,6 +54,12 @@ function PrinterCard({ printer, automation, overview, refresh, now, snapshot, ca
   const selected = choices.find(t => t.id === draft) ?? (draft !== "" ? choices.find(t => t.id === automation?.template_id) : undefined);
   const savedTemplate = templates.find(t => t.id === automation?.template_id);
   const activity = currentPrint(printer, automation, now);
+  const run = overview.runs.find(r => r.printer_id === printer.id && printer.jobName?.includes(r.id));
+  const activeTemplate = run && overview.templates.find(t => t.id === run.template_id);
+  const title = activeTemplate?.name || displayJobName(printer.jobName);
+  const platePreview = (id: string) => `/api/admin/printer-automation/templates?id=${encodeURIComponent(id)}`;
+  const activeImage = printer.jobImageUrl || (activeTemplate ? platePreview(activeTemplate.id) : undefined);
+  const incident = overview.monitor?.checks[printer.id];
   const [editedMaterial, setMaterial] = useState<MaterialRequirement | null>(null);
   const material = editedMaterial ?? automation?.material_requirement ?? DEFAULT_MATERIAL;
   const savedMaterial = automation?.material_requirement ?? DEFAULT_MATERIAL;
@@ -73,7 +84,7 @@ function PrinterCard({ printer, automation, overview, refresh, now, snapshot, ca
       if (result.ready && automation?.mode === "armed" && automation.phase === "watching" && !automation.series_paused && automation.remaining_runs > 0) {
         note += " Die Automatik prüft Leerlauf und Druckbett für den vorgemerkten Auftrag.";
       } else if (result.ready && automation?.phase === "blocked") {
-        note += " Bitte das Ergebnis des letzten Startversuchs prüfen und die Serie unter „Dauerschleife einrichten / ändern“ erneut freigeben.";
+        note += " Bitte das Ergebnis des letzten Startversuchs prüfen und die Serie unter „Serie einrichten“ erneut freigeben.";
       }
       setCheckMessage(`${new Date().toLocaleTimeString("de-DE")} · ${note}`);
       await refresh();
@@ -107,7 +118,7 @@ function PrinterCard({ printer, automation, overview, refresh, now, snapshot, ca
   };
   return <section id={`drucker-${printer.name}`} aria-label={printer.name} className="knglmrt-border min-w-0 rounded-lg bg-card p-3 sm:p-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h2 className="text-xl font-bold">{printer.name}</h2><p className="text-sm text-muted-foreground">{printer.model}</p></div>
+      <div><h2 className="text-xl font-bold">{printer.name}</h2></div>
       <span className={`rounded-full px-3 py-1 text-sm font-bold ${activity.stale ? statusStyles.unknown : statusStyles[printer.status]}`}>
         {activity.stale ? "Zuletzt: " : ""}{printerStatusLabels[printer.status]}
       </span>
@@ -117,76 +128,68 @@ function PrinterCard({ printer, automation, overview, refresh, now, snapshot, ca
         snapshot={snapshot} camerasBusy={camerasBusy} onSnapshot={() => capture([printer.id])} />
       <div className="min-w-0">
         <div className="flex items-start gap-3 rounded-md border border-border p-3">
-          {(activity.active || printer.jobName || printer.jobImageUrl) && <JobPreview url={printer.jobImageUrl} title={printer.jobName || "Aktueller Auftrag"} large />}
+          {(activity.active || printer.jobName || printer.jobImageUrl) && <JobPreview url={activeImage} title={title || "Aktueller Auftrag"} large />}
           <div className="min-w-0 flex-1">
             <h3 className="text-xs font-bold uppercase tracking-wide text-muted-foreground">{activity.stale ? "Zuletzt gemeldeter Auftrag" : printer.status === "error" ? "Auftrag mit Fehlermeldung" : "Aktueller Druck"}</h3>
-            <p className="mt-2 break-words text-lg font-bold">{printer.jobName || (activity.active ? "Auftragsname nicht gemeldet" : printer.status === "idle" ? "Kein Druck aktiv" : "Kein laufender Auftrag bestätigt")}</p>
+            <p className="mt-1 break-words text-xl font-bold">{title || (activity.active ? "Druckauftrag" : printer.status === "idle" ? "Kein Druck aktiv" : "Kein laufender Auftrag bestätigt")}</p>
             {activity.active && <>
-              <div className="mt-3 flex flex-wrap justify-between gap-2 text-sm">
-                <span>{activity.progress} %</span>
-                {printer.remainingMinutes !== undefined && <span>Restzeit: ca. {printer.remainingMinutes >= 60 ? `${Math.floor(printer.remainingMinutes / 60)} Std. ${printer.remainingMinutes % 60} Min.` : `${printer.remainingMinutes} Min.`}</span>}
+              <div className="mt-2 flex flex-wrap justify-between gap-2 text-sm"><strong>{activity.progress} %</strong>
+                {printer.remainingMinutes !== undefined && <span>noch {printer.remainingMinutes >= 60 ? `${Math.floor(printer.remainingMinutes / 60)} Std. ` : ""}{printer.remainingMinutes % 60} Min.</span>}
               </div>
-              <progress aria-label="Druckfortschritt" value={activity.progress} max={100} className="mt-2 h-2 w-full accent-primary" />
-              {!!printer.totalLayers && <p className="mt-2 text-sm text-muted-foreground">Schicht {printer.currentLayer ?? "–"} / {printer.totalLayers}</p>}
-              <p className="mt-2 text-sm">{activity.fromLoop ? "Dieser Auftrag stammt aus der Dauerschleife." : "Keine bestätigte Zuordnung zur Dauerschleife."}</p>
+              <progress aria-label="Druckfortschritt" value={activity.progress} max={100} className="h-2 w-full accent-primary" />
             </>}
-            {printer.statusDetail && <p className={`mt-2 text-sm ${printer.status === "error" ? "text-destructive" : "text-muted-foreground"}`}>{printer.statusDetail}</p>}
-            <PrintControls printer={printer} enabled={overview.liveEnabled && !!capability?.canControl && !activity.stale} refresh={refresh} />
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <Button size="small" loading={checking} disabled={busy} onClick={recheck}>
-                {pendingError ? "Fehler behoben · quittieren und prüfen" : "Drucker erneut prüfen"}
-              </Button>
-              {checkMessage && <p role="status" className="text-sm">{checkMessage}</p>}
-            </div>
-            <p className="mt-3 text-xs text-muted-foreground">
-              {printer.statusSource === "unavailable" ? "Status nicht verfügbar" : activity.stale ? "Veralteter Status" : printer.liveStateConfirmed ? "Live vom Drucker" : "Cloud-Status · nicht live bestätigt"}
-              {printer.statusObservedAt && <> · {timestamp(printer.statusObservedAt)}</>}
-            </p>
+            {printer.statusDetail && <p className="mt-2 text-sm text-destructive">{printer.statusDetail}</p>}
+            {(Boolean(printer.nativeDetection?.findings.length) || (incident?.incident && incident.job === (printer.jobId || printer.jobName))) &&
+              <p className="mt-2 text-sm font-bold text-destructive" role="alert">{printer.nativeDetection?.findings.join(" · ") || incident?.result}</p>}
           </div>
         </div>
+        <PrintControls title={title} printer={printer} enabled={overview.liveEnabled && !!capability?.canControl && !activity.stale} refresh={refresh} />
+        {printer.status === "error" && <Button size="chip" loading={checking} disabled={busy} onClick={recheck}>
+          {pendingError ? "Fehler quittieren & prüfen" : "Erneut prüfen"}
+        </Button>}
+        {checkMessage && <p role="status" className="text-sm">{checkMessage}</p>}
         <div className="mt-3 rounded-md bg-muted px-3 py-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1"><h3 className="font-bold">Dauerschleife</h3>
-              <InfoTip label="Details zur Dauerschleife">Vor jedem neuen Start sind 15 Minuten Leerlauf und ein als frei erkanntes Druckbett erforderlich.
-                Letzte Automatikprüfung: {overview.storage.available ? timestamp(automation?.checked_at ?? null) : "Nicht abrufbar"}.
-                Leerlauf seit: {!overview.storage.available ? "Nicht abrufbar" : automation?.idle_since ? timestamp(automation.idle_since) : automation?.mode && automation.mode !== "off" ? "Wird noch ermittelt" : "Prüfung nicht aktiv"}.
-              </InfoTip>
-            </div>
+          <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-bold">Druckserie</h3>
             <span className="text-sm">{loopPhase(automation, overview.storage.available)}</span>
           </div>
-          <p className="mt-2 break-words text-lg font-bold">{!overview.storage.available ? "Vorlage nicht abrufbar" : savedTemplate?.name ?? (automation?.template_id ? "Vorlage nicht verfügbar" : "Keine Vorlage hinterlegt")}</p>
-          {savedTemplate && <p className="mt-1 break-words text-sm text-muted-foreground">{savedTemplate.file_name} · Platte {savedTemplate.plate}</p>}
+          {savedTemplate && automation?.mode !== "off" && !activity.fromLoop && <div className="mt-2 flex items-center gap-2">
+            <JobPreview url={platePreview(savedTemplate.id)} title={savedTemplate.name} />
+            <strong>{savedTemplate.name}</strong>
+          </div>}
           {automation?.mode === "armed" && <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm font-semibold">Noch {automation.remaining_runs} Druckstarts freigegeben</p>
+            <p className="text-sm font-semibold">{automation.remaining_runs === 1 ? "1 Start offen" : `${automation.remaining_runs} Starts offen`}</p>
             {automation.remaining_runs > 0 && automation.phase !== "blocked" && <Button size="small" disabled={busy}
               onClick={() => setSeriesPaused(!automation.series_paused)}>{automation.series_paused ? "Serie fortsetzen" : "Serie pausieren"}</Button>}
           </div>}
           {automation?.mode === "armed" && automation.series_paused && <p className="mt-1 text-sm">Weitere Starts pausieren. Ein laufender Druck läuft zu Ende.</p>}
           {automation?.mode === "off" && activity.fromLoop && <p className="mt-2 text-sm">Der laufende Druck wird beendet. Weitere Wiederholungen sind ausgeschaltet.</p>}
-          {automation?.last_message && !automation.series_paused && <p className="mt-1 text-sm" aria-live="polite">{automation.last_message}</p>}
-        </div>
-        <div className="mt-2 rounded-md border border-border px-3 py-2 text-sm">
-          <div className="flex items-center gap-1"><h3 className="font-bold">Material</h3>
-            <InfoTip label="Details zur Materialzuführung">{savedMaterial.source === "auto" ? "AMS bevorzugt, sonst eingelegte externe Spule." : savedMaterial.source === "ams" ? "Nur AMS." : "Nur eingelegte externe Spule."} Vor jedem Start wird die Zuführung neu geprüft. Das Filamentprofil und die Düse müssen zur Druckdatei passen.</InfoTip>
-          </div>
-          <p className="mt-2 flex items-center gap-2"><span aria-hidden="true" className="inline-block h-4 w-4 rounded-full border border-border" style={{ backgroundColor: `#${savedMaterial.color}` }} />
-            {savedMaterial.type} · {savedMaterial.color === "000000" ? "Schwarz" : `#${savedMaterial.color}`} · Düse {savedMaterial.nozzle.toLocaleString("de-DE")} mm
-          </p>
-          <p className={`mt-2 ${match.ready ? "text-emerald-800 dark:text-emerald-300" : "text-amber-800 dark:text-amber-300"}`}>{match.ready ? "Passende Zuführung: " : "Wartet: "}{match.message}</p>
+          {automation?.mode === "armed" && automation.phase === "watching" && !automation.series_paused && automation.last_message &&
+            <p className="mt-1 text-sm">{automation.last_verdict && automation.last_message === automation.last_verdict.reason
+              ? automation.last_verdict.state === "occupied" ? "Bitte Druckplatte abräumen." : automation.last_verdict.state === "uncertain" ? "Wartet auf ein eindeutiges Kamerabild." : "Druckplatte wird geprüft."
+              : automation.last_message}</p>}
+          {automation?.phase === "blocked" && <p className="text-sm text-warning">Letzten Start prüfen.</p>}
         </div>
         {automation && automation.mode !== "off" && !automation.series_paused && (!automation.checked_at || now - Date.parse(automation.checked_at) > 180_000) &&
           <p className="mt-3 text-sm text-warning">Die Hintergrundprüfung ist überfällig. Der Zeitlauf wird bei Wiederaufnahme neu geprüft.</p>}
-        {automation?.last_verdict && <p className="mt-3 rounded-md bg-muted p-3 text-sm">
-          Letzte Bildprüfung: {automation.last_verdict.state === "empty" ? "frei erkannt" : automation.last_verdict.state === "occupied" ? "belegt" : "unklar"} — {automation.last_verdict.reason}
-        </p>}
-        <p className="mt-2 text-sm">{usesNativeDetection(printer.model)
-          ? `Bambu-KI · Spaghetti-Erkennung ${printer.nativeDetection?.enabled === true ? "ein" : printer.nativeDetection?.enabled === false ? "aus" : "nicht bestätigt"}`
-          : "Kameraüberwachung"}
-          {overview.monitor?.checks[printer.id] && <> · {timestamp(overview.monitor.checks[printer.id].checkedAt)} · {overview.monitor.checks[printer.id].result}</>}
-        </p>
+        {automation?.mode === "armed" && !match.ready && !activity.active && <p className="mt-2 text-sm text-warning">{match.message}</p>}
+        <details className="mt-2 border-b border-border py-2 text-sm">
+          <summary className="cursor-pointer font-semibold">Druckdetails</summary>
+          <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+            <dt>Materialvorgabe</dt><dd>{savedMaterial.type} · #{savedMaterial.color} · {savedMaterial.nozzle.toLocaleString("de-DE")} mm</dd>
+            <dt>Zuführung</dt><dd>{match.message}</dd>
+            {savedTemplate && <><dt>Vorlage</dt><dd className="break-all">{savedTemplate.file_name} · Platte {savedTemplate.plate}</dd></>}
+            {printer.jobName && <><dt>Auftragsname</dt><dd className="break-all">{printer.jobName}</dd></>}
+            {!!printer.totalLayers && <><dt>Schicht</dt><dd>{printer.currentLayer ?? "–"} / {printer.totalLayers}</dd></>}
+            <dt>Status zuletzt</dt><dd>{timestamp(printer.statusObservedAt ?? null)}</dd>
+            <dt>Überwachung</dt><dd>{usesNativeDetection(printer.model) ? "Bambu-KI" : "Kamera"} · {incident?.result || "Keine Meldung"}</dd>
+          </dl>
+          {automation?.last_message && <p className="mt-2">{automation.last_message}</p>}
+          {automation?.last_verdict && automation.last_message !== automation.last_verdict.reason && <p className="mt-2">{automation.last_verdict.reason}</p>}
+          {printer.status !== "error" && <Button size="chip" kind="quiet" loading={checking} onClick={recheck}>Drucker erneut prüfen</Button>}
+        </details>
         <PrinterHistory printerId={printer.id} storageAvailable={overview.storage.available} onTemplate={async id => { selectTemplate(id); await refresh(); }} />
         <details className="mt-5 border-t border-border pt-4">
-        <summary className="cursor-pointer text-sm font-bold">Dauerschleife einrichten / ändern</summary>
+        <summary className="cursor-pointer text-sm font-bold">Serie einrichten</summary>
         <fieldset disabled={busy} className="mt-4">
         <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_120px]">
           <TemplatePicker printerId={printer.id} model={printer.model} choices={choices} selected={selected}
@@ -271,12 +274,12 @@ export default function AutomationClient() {
     return () => { stopped = true; clearTimeout(timer); clearInterval(clock); };
   }, [refresh]);
   return <TooltipProvider delayDuration={180}><div className="space-y-4">
-    <PageTitle eyebrow="Nur für Admins" title="Drucker & Dauerschleifen" subTitle="Aktuelle Aufträge, gespeicherte Druckserien und der nächste automatische Start im Überblick." />
+    <PageTitle title="Druckautomatik" />
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <p className="text-sm text-muted-foreground">{overview ? `Zuletzt geladen: ${timestamp(overview.fetchedAt)} · Aktualisierung alle 30 Sekunden` : "Druckerstatus wird abgerufen …"}</p>
+      <p className="text-sm text-muted-foreground">{overview ? `${overview.printers.filter(p => p.status === "printing").length} von ${overview.printers.length} Druckern drucken` : "Druckerstatus wird abgerufen …"}</p>
       <div className="flex flex-wrap gap-2">
         <Button href="/printers/automation/vorlagen" size="small">Druckvorlagen</Button>
-        <Button onClick={refresh} loading={refreshing} size="small">Jetzt aktualisieren</Button>
+        <Button onClick={refresh} loading={refreshing} size="small">Aktualisieren</Button>
         <Button kind="primary" size="small" loading={cameras.busy} disabled={!cameraIds.length}
           onClick={() => cameras.capture(cameraIds)}>Alle Kamerabilder abrufen</Button>
       </div>
@@ -284,6 +287,32 @@ export default function AutomationClient() {
     {captures.length > 0 && <p role="status" className="text-sm">
       Kamerabilder empfangen: {received} von {captures.length}{failed > 0 && ` · ${failed} fehlgeschlagen`}{cameras.busy && " · Abruf läuft …"}
     </p>}
+    {error && <div role="alert" className="rounded-lg bg-warning-soft p-4"><p>{error}</p>{overview && <p className="mt-2 text-sm">Die angezeigten Daten stammen vom letzten erfolgreichen Abruf.</p>}</div>}
+    {!overview && !error && <p role="status">Druckautomatik wird geladen …</p>}
+    {overview && <>
+      {overview.storage.message && <p role="status" className="rounded-lg bg-warning-soft p-4 text-sm">{overview.storage.message}</p>}
+      {overview.printerStatus.message && <p role="status" className="rounded-lg bg-warning-soft p-4 text-sm">{overview.printerStatus.message}</p>}
+      {!overview.bridge.connected && <p role="alert" className="rounded-lg bg-warning-soft p-3">{overview.bridge.message}</p>}
+      <div className="grid grid-cols-1 gap-4">
+        {overview.printers.map(printer => <PrinterCard key={printer.id} printer={printer} overview={overview}
+          automation={overview.automations.find(a => a.printer_id === printer.id)} refresh={refresh} now={now}
+          snapshot={cameras.results[printer.id]} camerasBusy={cameras.busy} capture={cameras.capture} />)}
+      </div>
+      <details><summary className="cursor-pointer font-bold">Letzte Startversuche</summary>
+        {!overview.storage.available ? <p className="mt-3 text-sm text-muted-foreground">Startverlauf nicht abrufbar.</p> : overview.runs.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">Noch keine Druckstarts durch die Automatik.</p> :
+          <ul className="mt-4 space-y-3">{overview.runs.map(run => <li key={run.id} className="knglmrt-border rounded-lg bg-card p-4 text-sm">
+            <p className="font-bold">{overview.printers.find(p => p.id === run.printer_id)?.name ?? "Drucker"} · {runLabels[run.state]}</p>
+            <p>{overview.templates.find(t => t.id === run.template_id)?.name ?? "Vorlage nicht mehr verfügbar"}</p>
+            <p>{run.message}</p><time className="text-muted-foreground">{timestamp(run.created_at)}</time>
+          </li>)}</ul>}
+      </details>
+      <details className="rounded-lg border border-border px-4 py-2 text-sm">
+        <summary className="cursor-pointer font-semibold">Drucküberwachung und Telegram</summary>
+        <p className="mt-2">Bei P2S und H2D ruft der Dienst die Warnungen der Bambu-KI etwa jede Minute ab. Bei anderen Modellen prüft OpenAI während des Drucks alle 15 Minuten ein Kamerabild.</p>
+        <p>Letzter Durchlauf: {overview.monitor?.lastTick ? timestamp(overview.monitor.lastTick) : "Noch keine Rückmeldung"}.</p>
+        <p>{overview.monitor?.telegramConfigured ? "Bei Druckende sendet KongloDigital ein Kamerabild ins Telegram-Thema „3D-Druck Überwachung“." : "Das Telegram-Thema für Druckmeldungen ist noch nicht verbunden."}
+          {!!overview.monitor?.pending && ` Ausstehende Bildmeldungen: ${overview.monitor.pending}.`}</p>
+      </details>
     <details className="rounded-lg bg-muted p-4 text-sm leading-relaxed">
       <summary className="cursor-pointer font-semibold">So funktioniert die Dauerschleife</summary>
       <p className="mt-2">Eine Serie umfasst 1–100 Drucke. Nach jedem Druck wird das Bett freigeräumt; der nächste Druck startet nach 15 Minuten beobachtetem Leerlauf und zwei aktuellen Kameraaufnahmen mit freiem Bett.</p>
@@ -292,34 +321,6 @@ export default function AutomationClient() {
       Beim Bildcheck wird das Foto an OpenAI gesendet. „Kamerabild abrufen“ und „Alle Kamerabilder abrufen“ speichern die Fotos ohne Bildcheck.
       </p>
     </details>
-    {error && <div role="alert" className="rounded-lg bg-warning-soft p-4"><p>{error}</p>{overview && <p className="mt-2 text-sm">Die angezeigten Daten stammen vom letzten erfolgreichen Abruf.</p>}</div>}
-    {!overview && !error && <p role="status">Druckautomatik wird geladen …</p>}
-    {overview && <>
-      <details className="rounded-lg border border-border px-4 py-2 text-sm">
-        <summary className="cursor-pointer font-semibold">Drucküberwachung und Telegram</summary>
-        <p className="mt-2">Bei P2S und H2D ruft der Dienst die Warnungen der Bambu-KI etwa jede Minute ab. Bei anderen Modellen prüft OpenAI während des Drucks alle 15 Minuten ein Kamerabild.</p>
-        <p>Letzter Durchlauf: {overview.monitor?.lastTick ? timestamp(overview.monitor.lastTick) : "Noch keine Rückmeldung"}.</p>
-        <p>{overview.monitor?.telegramConfigured ? "Bei Druckende sendet KongloDigital ein Kamerabild ins Telegram-Thema „3D-Druck Überwachung“." : "Das Telegram-Thema für Druckmeldungen ist noch nicht verbunden."}
-          {!!overview.monitor?.pending && ` Ausstehende Bildmeldungen: ${overview.monitor.pending}.`}</p>
-      </details>
-      {overview.storage.message && <p role="status" className="rounded-lg bg-warning-soft p-4 text-sm">{overview.storage.message}</p>}
-      {overview.printerStatus.message && <p role="status" className="rounded-lg bg-warning-soft p-4 text-sm">{overview.printerStatus.message}</p>}
-      <p className={`rounded-lg p-4 text-sm ${overview.bridge.connected ? "bg-success-soft" : "bg-warning-soft"}`}>
-        {overview.bridge.message}
-      </p>
-      <div className="grid grid-cols-1 gap-4">
-        {overview.printers.map(printer => <PrinterCard key={printer.id} printer={printer} overview={overview}
-          automation={overview.automations.find(a => a.printer_id === printer.id)} refresh={refresh} now={now}
-          snapshot={cameras.results[printer.id]} camerasBusy={cameras.busy} capture={cameras.capture} />)}
-      </div>
-      <section><h2 className="text-xl font-bold">Letzte Startversuche</h2>
-        {!overview.storage.available ? <p className="mt-3 text-sm text-muted-foreground">Startverlauf nicht abrufbar.</p> : overview.runs.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">Noch keine Druckstarts durch die Automatik.</p> :
-          <ul className="mt-4 space-y-3">{overview.runs.map(run => <li key={run.id} className="knglmrt-border rounded-lg bg-card p-4 text-sm">
-            <p className="font-bold">{overview.printers.find(p => p.id === run.printer_id)?.name ?? "Drucker"} · {runLabels[run.state]}</p>
-            <p>{overview.templates.find(t => t.id === run.template_id)?.name ?? "Vorlage nicht mehr verfügbar"}</p>
-            <p>{run.message}</p><time className="text-muted-foreground">{timestamp(run.created_at)}</time>
-          </li>)}</ul>}
-      </section>
     </>}
   </div></TooltipProvider>;
 }

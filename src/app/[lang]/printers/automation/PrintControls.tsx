@@ -6,8 +6,8 @@ import { automationApi } from "./api";
 
 type Action = "pause" | "resume" | "stop";
 
-export default function PrintControls({ printer, enabled, refresh }: {
-  printer: AutomationOverview["printers"][number]; enabled: boolean; refresh: () => Promise<void>;
+export default function PrintControls({ printer, enabled, refresh, title }: {
+  printer: AutomationOverview["printers"][number]; enabled: boolean; title?: string; refresh: () => Promise<void>;
 }) {
   const [pending, setPending] = useState<Action | null>(null);
   const [message, setMessage] = useState("");
@@ -15,7 +15,7 @@ export default function PrintControls({ printer, enabled, refresh }: {
   const paused = ["PAUSE", "PAUSED"].includes(printer.rawStatus ?? "");
   async function send(action: Action) {
     if (lock.current || !enabled || !printer.controlJobKey) return;
-    if (action === "stop" && !window.confirm(`„${printer.jobName || "Aktueller Druck"}“ auf ${printer.name} endgültig abbrechen?`)) return;
+    if (action === "stop" && !window.confirm(`„${title || printer.jobName || "Aktueller Druck"}“ auf ${printer.name} endgültig abbrechen?`)) return;
     lock.current = true;
     setPending(action);
     setMessage("");

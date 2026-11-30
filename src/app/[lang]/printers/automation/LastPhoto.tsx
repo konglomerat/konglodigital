@@ -15,7 +15,6 @@ const resultStyles = {
   occupied: "bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-200",
   uncertain: "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
 };
-const warningText = "text-amber-800 dark:text-amber-200";
 export default function LastPhoto({ printerId, name, refreshedAt, canCapture, now, snapshot, camerasBusy, onSnapshot }: {
   printerId: string; name: string; refreshedAt: string; canCapture: boolean; now: number;
   snapshot?: CaptureState; camerasBusy: boolean; onSnapshot: () => Promise<void>;
@@ -74,7 +73,7 @@ export default function LastPhoto({ printerId, name, refreshedAt, canCapture, no
       <div className="flex items-center gap-1">
         <h3 className="font-bold">Druckbettkamera</h3>
         <InfoTip label="Hinweise zur Druckbettkamera">Vor der Aufnahme wird die Druckerbeleuchtung eingeschaltet. Der OpenAI-Bildcheck bewertet das Druckbett auf dem Foto. Nach 60 Sekunden gilt die Aufnahme als veraltet.
-          {photo?.check && <> Geprüft am {new Date(photo.check.checkedAt).toLocaleString("de-DE")} mit {photo.check.model}.</>}
+          {photo?.check && <> {photo.check.verdict.reason} Geprüft am {new Date(photo.check.checkedAt).toLocaleString("de-DE")} mit {photo.check.model}.</>}
         </InfoTip>
       </div>
       <Button size="chip" disabled={!canCapture || camerasBusy || checking} loading={snapshot?.status === "loading"}
@@ -90,19 +89,15 @@ export default function LastPhoto({ printerId, name, refreshedAt, canCapture, no
     </p>}
     <div className="flex flex-wrap items-center gap-2 px-3 py-2" aria-live="polite">
       <span className={`rounded-full px-2 py-1 text-xs font-bold ${resultStyles[state]}`}>
-        {state === "uncertain" ? "Aktuell unklar" : resultLabels[state]}
+        {photo && !status.fresh ? "Foto veraltet" : state === "uncertain" ? "Bettstatus unklar" : resultLabels[state]}
       </span>
-      {photo && !status.fresh && <span className={`text-xs ${warningText}`}>Foto veraltet</span>}
       <div className="flex flex-wrap gap-1 sm:ml-auto">
-        <Button size="chip" kind="quiet" onClick={() => photo && void checkPhoto(photo)} disabled={!photo || checking || Boolean(photo.check)}>
-          {checking ? "Prüfung läuft …" : photo?.check ? "Foto ausgewertet" : "Mit OpenAI prüfen"}
-        </Button>
+        {!photo?.check && <Button size="chip" kind="quiet" onClick={() => photo && void checkPhoto(photo)} disabled={!photo || checking || Boolean(photo.check)}>
+          {checking ? "Prüfung läuft …" : "Foto prüfen"}
+        </Button>}
         <Button size="chip" kind="quiet" onClick={capture} disabled={checking || camerasBusy || !canCapture}>Neues Foto &amp; prüfen</Button>
       </div>
     </div>
-    {status.result && photo?.check && <p className="px-3 pb-2 text-sm">
-      <strong>Auf dem Foto: {resultLabels[status.result]}.</strong> {photo.check.verdict.reason}
-    </p>}
     {(checkError || (photo && error)) && <p className="px-3 pb-2 text-sm text-destructive" role="alert">{checkError || error}</p>}
   </figure>;
 }

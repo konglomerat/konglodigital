@@ -17,7 +17,8 @@ const statePath = () => path.join(directory(), "status.json");
 type Check = { nativeFindings?: string[]; job: string; progress: number; incident: boolean; checkedAt: string; result: string };
 type ObservedPrint = { taskId?: string; localKey?: string; name?: string; active?: boolean };
 type State = { completionJobs?: Record<string, ObservedPrint>; nativeCheckedAt?: number; startedAt: number; printers: Record<string, Check>; active: number; completedAt?: string };
-type Alert = { printerName?: string; jpeg?: string; caption: string };
+export type WarningTarget = { printerId: string; jobKey: string; name: string };
+type Alert = { target?: WarningTarget; printerName?: string; jpeg?: string; caption: string };
 
 async function writeJson(file: string, data: unknown) {
   const temp = file + "." + randomUUID();
@@ -35,7 +36,7 @@ export async function monitorState(): Promise<State> {
   }
 }
 
-type TelegramConfig = { token: string; chatId: string; threadId: number };
+export type TelegramConfig = { token: string; chatId: string; threadId: number };
 export async function telegramConfig(): Promise<TelegramConfig | null> {
   let config = { token: process.env.PRINTER_TELEGRAM_BOT_TOKEN, chatId: process.env.PRINTER_TELEGRAM_CHAT_ID,
     threadId: Number(process.env.PRINTER_TELEGRAM_THREAD_ID) };
@@ -51,6 +52,17 @@ export function printerTelegramKeyboard(callback?: string, printerName?: string)
   const link = { text: "Konglodigital", url: "https://digital.konglomerat.org/printers/automation" };
   if (printerName) return { inline_keyboard: [[{ text: "Druck auf KongloDigital steuern", url: link.url + "#drucker-" + encodeURIComponent(printerName) }]] };
   return { inline_keyboard: [callback ? [{ text: "Drucker geleert", callback_data: callback }, link] : [link]] };
+}
+
+export function warningKeyboard(name: string, alertId: string, stage: "normal" | "paused" | "done" = "normal", confirmation?: string) {
+  const links = printerTelegramKeyboard(undefined, name).inline_keyboard;
+  if (stage === "done") return { inline_keyboard: links };
+  const button = (text: string, action: string) => ({ text, callback_data: `pc:${action}:${alertId}` });
+  const actions = confirmation ? [
+    { text: "Ja, endgültig abbrechen", callback_data: `pc:yes:${confirmation}` },
+    { text: "Zurück", callback_data: `pc:back:${confirmation}` },
+  ] : [...(stage === "paused" ? [] : [button("Druck pausieren", "pause")]), button("Druck abbrechen", "ask")];
+  return { inline_keyboard: [actions, ...links] };
 }
 
 async function sendTopicText(text: string, callback?: string): Promise<"sent" | "rejected" | "unknown"> {
@@ -187,7 +199,14 @@ async function deliverAlerts() {
     const data = new FormData();
     data.set("chat_id", config.chatId);
     data.set("message_thread_id", String(config.threadId));
-    data.set("reply_markup", JSON.stringify(printerTelegramKeyboard(undefined, alert.printerName)));
+    let keyboard;
+    if (alert.target && process.env.PRINTER_AUTOMATION_LIVE_ENABLED === "true") {
+      const id = name.match(/-([a-f0-9-]{36})\.json$/)?.[1];
+      if (!id) throw new Error("Ungültige Warnungskennung");
+      await writeJson(path.join(directory(), `control-target-${id}.json`), alert.target);
+      keyboard = warningKeyboard(alert.target.name, id);
+    } else keyboard = printerTelegramKeyboard(undefined, alert.printerName);
+    data.set("reply_markup", JSON.stringify(keyboard));
     if (alert.jpeg) {
       data.set("caption", alert.caption);
       data.set("photo", new Blob([new Uint8Array(Buffer.from(alert.jpeg, "base64"))], { type: "image/jpeg" }), "druckkamera.jpg");
@@ -247,10 +266,10 @@ async function checkNativePrinter(p: BambuPrinter, state: State, now: number) {
   const newFindings = findings.filter(finding => !previous.includes(finding));
   if (newFindings.length) {
     const time = new Date(p.statusObservedAt!).toLocaleString("de-DE", { timeZone: "Europe/Berlin" });
-    const caption = `Bambu-Druckerwarnung · ${p.name}\n${p.jobName || "Druckauftrag"} · ${p.progress} % · ${time}\n${newFindings.join(" · ")}`;
+    const caption = `Bambu-Druckerwarnung · ${p.name}\n${(/^(?:konglo-)[a-f0-9-]{36}$/i.test(p.jobName ?? "") ? "Seriendruck" : p.jobName || "Druckauftrag")} · ${p.progress} % · ${time}\n${newFindings.join(" · ")}`;
     const frame = await capturePrinterImage(p.id).catch(() => null);
     await writeJson(path.join(directory(), `alarm-${now}-${randomUUID()}.json`), {
-      printerName: p.name, caption: caption.slice(0, 1000), jpeg: frame?.jpeg.toString("base64"),
+      target: p.controlJobKey ? { printerId: p.id, jobKey: p.controlJobKey, name: p.name } : undefined, printerName: p.name, caption: caption.slice(0, 1000), jpeg: frame?.jpeg.toString("base64"),
     } satisfies Alert);
   }
   const retained = !active || telemetry?.reported ? findings : [...new Set([...previous, ...findings])];
@@ -310,9 +329,9 @@ async function tick() {
             if (verdict.state === "clear") entry.incident = false;
             if (verdict.state === "failure" && !incident) {
               const time = new Date(frame.capturedAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin" });
-              const caption = `Möglicher Fehldruck · ${p.name}\n${p.jobName || "Druckauftrag"} · ${p.progress} % · ${time}\n${verdict.reason}`;
+              const caption = `Möglicher Fehldruck · ${p.name}\n${(/^(?:konglo-)[a-f0-9-]{36}$/i.test(p.jobName ?? "") ? "Seriendruck" : p.jobName || "Druckauftrag")} · ${p.progress} % · ${time}\n${verdict.reason}`;
               await writeJson(path.join(directory(), `alarm-${Date.now()}-${randomUUID()}.json`), {
-                jpeg: frame.jpeg.toString("base64"), printerName: p.name, caption: caption.slice(0, 1000),
+                jpeg: frame.jpeg.toString("base64"), target: p.controlJobKey ? { printerId: p.id, jobKey: p.controlJobKey, name: p.name } : undefined, printerName: p.name, caption: caption.slice(0, 1000),
               } satisfies Alert);
               entry.incident = true;
             }

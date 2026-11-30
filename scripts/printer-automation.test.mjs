@@ -796,7 +796,7 @@ test('camera monitor checks only live prints and retries the matching Telegram p
   let observation = 'spaghetti';
   let model = 'Bambu Lab A1 mini', jobId = '7', onWait = () => {};
   const waits = [];
-  const env = { PRINTER_AUTOMATION_DATA_DIR: directory,
+  const env = { PRINTER_AUTOMATION_DATA_DIR: directory, PRINTER_AUTOMATION_LIVE_ENABLED: 'true',
     PRINTER_TELEGRAM_BOT_TOKEN: 'test', PRINTER_TELEGRAM_CHAT_ID: '-1001234', PRINTER_TELEGRAM_THREAD_ID: '42' };
   let jpeg;
   const monitor = compile('src/lib/printer-automation/print-monitor.ts', {
@@ -804,7 +804,7 @@ test('camera monitor checks only live prints and retries the matching Telegram p
     'node:fs/promises': { default: fs }, 'node:path': { default: path }, 'node:crypto': { randomUUID },
     'node:timers/promises': { setTimeout: async ms => { waits.push(ms); onWait(); } },
     '@/lib/bambu-cloud': { fetchPrintersFromCloud: async () => [
-      { ...printer, status: active ? 'printing' : 'paused', statusObservedAt: new Date().toISOString(), name: 'Werkstattdrucker', model, progress: 44, jobId },
+      { ...printer, status: active ? 'printing' : 'paused', statusObservedAt: new Date().toISOString(), name: 'Werkstattdrucker', model, progress: 44, jobId, controlJobKey: 'task:' + jobId },
       { ...printer, id: 'idle', status: 'idle', statusObservedAt: new Date().toISOString() },
       { ...printer, id: 'stale', status: 'printing', statusObservedAt: new Date(0).toISOString() },
     ] },
@@ -819,7 +819,13 @@ test('camera monitor checks only live prints and retries the matching Telegram p
     assert.ok(url.endsWith('/sendPhoto'));
     assert.equal(options.body.get('chat_id'), '-1001234');
     assert.equal(options.body.get('message_thread_id'), '42');
-    assert.equal(JSON.parse(options.body.get('reply_markup')).inline_keyboard[0][0].url, 'https://digital.konglomerat.org/printers/automation#drucker-Werkstattdrucker');
+    const keyboard = JSON.parse(options.body.get('reply_markup')).inline_keyboard;
+    assert.deepEqual(keyboard[0].map(b => b.text), ['Druck pausieren', 'Druck abbrechen']);
+    const alertId = keyboard[0][0].callback_data.split(':')[2];
+    assert.equal(keyboard[0][1].callback_data, 'pc:ask:' + alertId);
+    const target = JSON.parse(await fs.readFile(path.join(directory, 'druckueberwachung', 'control-target-' + alertId + '.json')));
+    assert.deepEqual(target, { printerId: printer.id, jobKey: 'task:' + jobId, name: 'Werkstattdrucker' });
+    assert.equal(keyboard[1][0].url, 'https://digital.konglomerat.org/printers/automation#drucker-Werkstattdrucker');
     assert.equal(await options.body.get('photo').text(), jpeg.toString());
     assert.match(options.body.get('caption'), /Werkstattdrucker/);
     if (++attempts === 1) return { ok: false };
@@ -1002,6 +1008,7 @@ test('Telegram accepts clearance only from its authenticated bot button inside t
     message_id: 500, message_thread_id: 21, text: 'P2S ist fertig.', reply_markup: { inline_keyboard: [[{ callback_data: data }]] } } };
   let queued = 0, edits = 0;
   const route = compile('src/app/api/telegram/printer-clearance/route.ts', {
+    '@/lib/printer-automation/telegram-control': {},
     'node:crypto': { createHmac, timingSafeEqual },
     '@/lib/printer-automation/print-monitor': { telegramConfig: async () => ({ token, chatId: '-100123', threadId: 21 }),
       printerTelegramKeyboard: () => ({ inline_keyboard: [[{ text: 'Konglodigital', url: 'https://digital.konglomerat.org/printers/automation' }]] }) },
@@ -1022,4 +1029,59 @@ test('Telegram accepts clearance only from its authenticated bot button inside t
   assert.equal(queued, 0);
   assert.match((await (await call(callback)).json()).text, /Abräumen bestätigt/);
   assert.match((await (await call(callback)).json()).text, /Schon bestätigt/); assert.equal(edits, 1);
+});
+
+test('Telegram warning controls bind abort confirmation to the operator, message and original print', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'telegram-control-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'druckueberwachung');
+  await fs.mkdir(dir);
+  const alert = randomUUID(), commands = [], edits = [];
+  const target = { name: 'P2S rechts', printerId: 'p2', jobKey: 'task:born-before-the-warning' };
+  await fs.writeFile(path.join(dir, 'control-target-' + alert + '.json'), JSON.stringify(target));
+  let reject = false;
+  const { warningControl } = compile('src/lib/printer-automation/telegram-control.ts', {
+    'node:crypto': { randomUUID, createHash }, 'node:fs/promises': { default: fs }, 'node:path': { default: path },
+    './bridge': { controlPrint: async (...args) => { commands.push(args); if (reject) throw Error('job changed'); } },
+    './print-monitor': { warningKeyboard: (name, id, stage, nonce) => ({ inline_keyboard: [], name, id, stage, nonce }) },
+  }, { process: { env: { PRINTER_AUTOMATION_DATA_DIR: root, PRINTER_AUTOMATION_LIVE_ENABLED: 'true' } }, Response,
+    fetch: async (url, opts) => {
+      const method = url.split('/').pop();
+      const body = JSON.parse(opts.body);
+      if (method.startsWith('editMessage')) edits.push({ method, ...body });
+      return Response.json({ ok: true, result: method === 'getChatAdministrators'
+        ? [7, 8].map(id => ({ user: { id }, status: 'administrator' })) : true });
+    } });
+  const photo = { message_id: 33, caption: 'Möglicher Fehldruck' };
+  const call = (action, id = alert, actor = 7, query = randomUUID(), msg = photo) => warningControl(
+    { chatId: '-123', threadId: 10, token: 'test' }, 'pc:' + action + ':' + id, actor, query, msg);
+  async function ask() {
+    await call('ask');
+    return edits.at(-1).reply_markup.nonce;
+  }
+  assert.match((await (await call('pause', alert, 22)).json()).text, /Gruppenadmins/);
+  const first = await ask();
+  assert.match((await (await call('yes', first, 8)).json()).text, /Nur die Person/);
+  await call('yes', first, 7, 'different-message', { ...photo, message_id: 34 });
+  await call('back', first);
+  await call('yes', first);
+  const expired = await ask();
+  const file = path.join(dir, 'control-confirm-' + expired + '.json');
+  const pending = JSON.parse(await fs.readFile(file));
+  await fs.writeFile(file, JSON.stringify({ ...pending, expires: 0 }));
+  assert.match((await (await call('yes', expired)).json()).text, /abgelaufen/);
+  assert.equal(commands.length, 0);
+  await call('pause', alert, 7, 'pause-once');
+  await call('pause', alert, 7, 'pause-once');
+  assert.equal(edits.at(-1).method, 'editMessageCaption');
+  assert.match(edits.at(-1).caption, /Druck pausiert/);
+  const confirm = await ask();
+  await call('yes', confirm);
+  await call('yes', confirm);
+  assert.equal(edits.at(-1).reply_markup.stage, 'done');
+  assert.deepEqual(commands, [['p2', target.jobKey, 'pause'], ['p2', target.jobKey, 'stop']]);
+  reject = true;
+  await call('pause', alert, 7, 'late-click', { message_id: 12, text: 'Warnung' });
+  assert.equal(edits.at(-1).method, 'editMessageText');
+  assert.match(edits.at(-1).text, /unbestätigt/);
 });

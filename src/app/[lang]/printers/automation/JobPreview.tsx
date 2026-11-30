@@ -9,7 +9,7 @@ export default function JobPreview({ url, title, large = false }: { url?: string
   const [failedUrl, setFailedUrl] = useState("");
   const [open, setOpen] = useState(false);
   const frame = `grid ${large ? "size-20 lg:size-28" : "size-12"} shrink-0 place-items-center overflow-hidden rounded border border-border bg-muted`;
-  if (!url?.startsWith("https://") || url === failedUrl) return <span className={frame} title="Keine Modellvorschau verfügbar">
+  if (!url || !(url.startsWith("https://") || url.startsWith("/api/admin/printer-automation/templates?")) || url === failedUrl) return <span className={frame} title="Keine Modellvorschau verfügbar">
     {large ? <span className="px-1 text-center text-xs text-muted-foreground">Kein Auftragsbild</span> : <FontAwesomeIcon icon={faImage} aria-label="Keine Vorschau verfügbar" className="text-muted-foreground" />}
   </span>;
   return <>

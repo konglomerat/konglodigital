@@ -486,6 +486,6 @@ Eine Bestätigung aus dem eingerichteten Gruppenthema fordert beim Worker ein fr
 
 ### Laufenden Druck bedienen
 
-Auf der Druckerkarte können Admins den aktuellen Druck pausieren, fortsetzen oder nach Bestätigung abbrechen. Warnungen im Telegram-Thema öffnen die Karte auf KongloDigital. Die Schaltflächen für die Serie steuern weiterhin die Freigabe künftiger Starts.
+Auf der Druckerkarte können Admins den aktuellen Druck pausieren, fortsetzen oder nach Bestätigung abbrechen. Warnungen im Telegram-Thema enthalten einen Link zur Druckerkarte. Bei bekannter Live-Auftragskennung können Telegram-Gruppenadmins den betroffenen Auftrag direkt an der Warnung pausieren oder abbrechen. Zum Abbruch muss dieselbe Person innerhalb von zwei Minuten „Ja, endgültig abbrechen“ wählen. „Zurück“ verwirft die Nachfrage. Die Schaltflächen für die Serie steuern weiterhin die Freigabe künftiger Starts.
 
 In der privaten Bridge-Konfiguration aktiviert `"controlCommand": ["/usr/bin/python3", "/app/scripts/printer-bridge/start.py", "--control"]` den mitgelieferten Linux-Adapter pro Drucker. Web-App und Bridge müssen für Echtbetrieb freigeschaltet sein. Vor dem Senden gleicht der Bambu-Sender die aktuelle Auftragskennung und den Zustand ab. Bei ausbleibender Bestätigung zeigt die Web-App den unklaren Ausgang an.

@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { displayJobName } from "@/lib/printer-automation/presentation";
 import JobPreview from "./JobPreview";
 import InfoTip from "./InfoTip";
 import Button from "@/components/knglmrt/Button";
@@ -98,9 +99,9 @@ export default function PrinterHistory({ printerId, storageAvailable, onTemplate
   return <div className="mt-3 rounded-md border border-border p-3">
     {selection ? <div className="mb-2 rounded-md bg-primary/5 p-3 text-sm">
       <p className="text-xs font-bold uppercase text-primary">Für die Dauerschleife vorgemerkt</p>
-      <p className="mt-1 break-words font-bold">{selection.job.title}</p>
+      <div className="mt-1 flex items-center gap-2"><JobPreview url={selection.job.imageUrl} title={displayJobName(selection.job.title)} /><strong>{displayJobName(selection.job.title)}</strong></div>
       <p className="mt-1 text-muted-foreground">{date(selection.job.startTime)} · Platte {selection.job.plate} · {status(selection.job.status)}</p>
-      <p className="mt-2">{selection.file ? `Druckdatei bereit: ${selection.file.fileName}` : "Diesem Entwurf fehlt die Druckdatei."}</p>
+      <p className="mt-2">{selection.file ? "Druckdatei bereit" : "Diesem Entwurf fehlt die Druckdatei."}</p>
       {!selection.file && <Button size="chip" className="mr-2 mt-2" onClick={loadHistoryFile} disabled={busy || loading}>Druckdatei aus Historie laden</Button>}
       <Button kind="quiet" size="chip" className="mt-2" onClick={clear} disabled={busy}>Vormerkung entfernen</Button>
     </div> : null}
@@ -114,12 +115,12 @@ export default function PrinterHistory({ printerId, storageAvailable, onTemplate
           <button type="button" aria-pressed={selection?.job.id === job.id} disabled={busy || loading} onClick={() => choose(job)}
             className="flex min-w-0 flex-1 items-center gap-2 rounded py-1.5 pl-1 text-left hover:bg-muted focus-visible:outline-offset-[-2px] disabled:opacity-50 aria-pressed:bg-primary/10">
             <span className="min-w-0 flex-1">
-              <span className="block break-words text-sm font-bold">{job.title}</span>
+              <span className="block break-words text-sm font-bold">{displayJobName(job.title)}</span>
               <span className="block text-xs text-muted-foreground">{job.startTime ? new Date(job.startTime).toLocaleDateString("de-DE") : "Datum unbekannt"} · {status(job.status)}</span>
             </span>
             <span className="shrink-0 text-xs font-semibold text-primary">{selection?.job.id === job.id ? "Vorgemerkt" : "Vormerken"}</span>
           </button>
-          <InfoTip label={`Druckdetails zu ${job.title}`}>Start: {date(job.startTime)} · Platte {job.plate}</InfoTip>
+          <InfoTip label={`Druckdetails zu ${job.title}`}>{job.title} · {date(job.startTime)} · Platte {job.plate}</InfoTip>
         </li>)}
       </ul>
       {!loading && !visible.length && <p className="mt-3 text-sm text-muted-foreground">{search ? "Kein Treffer in den geladenen Drucken." : "Keine Einträge für diesen Drucker vorhanden."}</p>}
@@ -130,6 +131,7 @@ export default function PrinterHistory({ printerId, storageAvailable, onTemplate
     </details>
     {selection && <details className="mt-4" key={selection.job.id}>
       <summary className="cursor-pointer text-sm font-semibold">{selection.file ? "Druckdatei ersetzen" : "Druckdatei manuell hochladen"}</summary>
+      {selection.file && <p className="break-all text-xs">{selection.file.fileName}</p>}
       <p className="mt-2 text-xs text-muted-foreground">In Bambu Studio slicen und als .gcode.3mf exportieren. Modell und Druckplatte werden beim Upload geprüft. Das passende Fach wird vor jedem Start anhand der Materialvorgabe neu gewählt.</p>
       <form onSubmit={upload}><fieldset disabled={busy} className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2">
         <label className="min-w-0 text-sm sm:col-span-2">Geslicte Druckdatei<input name="file" type="file" required accept=".3mf" className={field} /></label>

@@ -24,3 +24,10 @@ export function loopPhase(automation: Automation | undefined, available: boolean
   if (automation.phase === "printing") return "Druck wird überwacht";
   return automation.mode === "observe" ? "Testbetrieb · ohne Druckstart" : "Wartet auf freien Drucker";
 }
+
+export function displayJobName(value?: string) {
+  if (!value) return "";
+  const name = value.split(/[\\/]/).pop() || value;
+  if (/^konglo-[a-f0-9-]{36}(?:\..*)?$/i.test(name)) return "Seriendruck";
+  return name.replace(/(?:\.gcode)?\.3mf$|\.gcode$/i, "").replace(/_/g, " ");
+}
