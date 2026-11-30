@@ -28,7 +28,7 @@ static bool discard_line;
 volatile uint32_t app_stage, fault_registers[3];
 static uint32_t screen, last_seen;
 static int32_t touch_init_result;
-static bool enabled[7], released, held;
+static bool enabled[8], released, held;
 static int touch_row = -1;
 static uint32_t touch_since;
 static void reply(const char *text) {
@@ -119,23 +119,36 @@ static void process_line(void) {
   if (!strcmp(line,"STATUS")) {
     char out[100]; snprintf(out,sizeof(out),"TERMINAL SCREEN %lu TS %ld %s\n",(unsigned long)screen,(long)touch_init_result,lan_status()); reply(out);return;
   }
-  bool grid=!strncmp(line,"GRID\t",5);
-  int count=grid?7:5;
-  char *fields[11],*next=line;
-  for(int i=0;i<count+4;i++){
-    fields[i]=next;
-    char *tab=strchr(next,'\t');
-    if(i<count+3){if(!tab)return;*tab=0;next=tab+1;}
+  /* Every picture fragment belongs to the displayed page. */
+  if (!strncmp(line,"ART ",4) || !strncmp(line,"PAL ",4) || !strncmp(line,"RUN ",4)){
+    char *command=strtok(line," "),*sequence=strtok(NULL," "),*number=strtok(NULL," "),*value=strtok(NULL," ");
+    if(!sequence || !number || !value || strtoul(sequence,NULL,10)!=screen || !screen)return;
+    unsigned n=strtoul(number,NULL,10);
+    if(!strcmp(command,"ART")){
+        if(!ui_art(n,value)){
+            char request[64];snprintf(request,sizeof(request),"NEED %lu %u %s\n",(unsigned long)screen,n,value);reply(request);
+        }
+    }else if(!strcmp(command,"PAL")){
+        char *palette=strtok(NULL," ");if(palette)ui_palette(n,value,palette);
+    }else ui_runs(n,value);
+    return;
+  }
+  char *fields[14],*next=line;
+  for(int i=0;i<14;i++){
+    fields[i]=next;char *tab=strchr(next,'\t');
+    if(i<13){if(!tab)return;*tab=0;next=tab+1;}
     else if(tab)return;
   }
-  if ((!grid && strcmp(fields[0],"PAGE")) || !*fields[1] || strlen(fields[1])>9 ||
-      strspn(fields[1],"0123456789")!=strlen(fields[1]))return;
+  if(strcmp(fields[0],"VIEW") || !*fields[1] || strlen(fields[1])>9 ||
+     strspn(fields[1],"0123456789")!=strlen(fields[1]))return;
   uint32_t seq=strtoul(fields[1],NULL,10);
   if(!seq)return;
+  int limit=!strcmp(fields[2],"CARDS")?4:6;
+  for(int i=limit;i<6;i++)if(*fields[i+8])return;
+  for(int i=0;i<6;i++)enabled[i]=fields[i+8][0]=='+' || fields[i+8][0]=='!';
+  enabled[6]=*fields[6]!=0;enabled[7]=!strcmp(fields[5],"1");
   screen=seq;last_seen=HAL_GetTick();released=false;
-  memset(enabled,0,sizeof(enabled));
-  for(int i=0;i<count;i++)enabled[i]=fields[i+4][0] && fields[i+4][0]!='~';
-  ui_page(grid,fields[2],fields[3],fields+4,count,lan_connected());
+  ui_page(fields[2],fields[3],fields[4],fields[6],enabled[7],strtoul(fields[7],NULL,10),fields+8,lan_connected());
   char ack[40];snprintf(ack,sizeof(ack),"PAGE_OK %lu\n",(unsigned long)seq);reply(ack);
 }
 static void poll_touch(uint32_t now) {

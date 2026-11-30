@@ -1,6 +1,6 @@
 # Druckterminal am STM32H735G-DK
 
-Das Terminal lädt die Drucker und modellpassenden Vorlagen von digital.konglomerat.org. Die sechs Geräte sind auf dem Startbildschirm direkt erreichbar. Nach der Auswahl stehen die letzte zuordenbare Vorlage, die Vorlagenliste und die Leermeldung zur Verfügung. Bei einem Druck prüft der Dienst die Datei, den aktuellen Druckerstatus und die Filamentzuordnung. Den Start bestätigt man auf dem Touchscreen. Eine bestätigte Leermeldung geht ins Telegram-Thema der Werkstatt.
+Das Terminal lädt die Drucker und modellpassenden Vorlagen von digital.konglomerat.org. Die sechs Geräte sind auf dem Startbildschirm direkt erreichbar. Oben links führt „Zurück“ zur vorherigen Ansicht. Die Vorlagenauswahl zeigt vier große Kacheln mit den Bildern der jeweiligen Druckplatten pro Seite. Auch beim Wiederholen und vor dem Start ist das Druckbild sichtbar. Bei einem Druck prüft der Dienst die Datei, den aktuellen Druckerstatus und die Filamentzuordnung. Den Start bestätigt man auf dem Touchscreen. Eine bestätigte Leermeldung geht ins Telegram-Thema der Werkstatt.
 
 ## In der Werkstatt
 
@@ -18,7 +18,7 @@ Das MB1280-C01 ist der Fan-out-Adapter. ST dokumentiert RJ45 an CN3 und das sepa
 
 ## Server und USB-Dienst
 
-Die Vorlagen für systemd und stunnel liegen in `systemd/`. stunnel authentifiziert jede Verbindung per TLS-PSK und übergibt sie an den privaten Unix-Socket von `hosted.py`. Der unprivilegierte Systembenutzer `konglo-terminal` führt den Touchdialog und bei Bedarf das originale Bambu-Netzwerkplugin aus. `send.cpp` wird mit den von `build-sender.sh` geprüften Headern und den zum SDK passenden Bibliotheken für Linux x86-64 gebaut.
+Die Vorlagen für systemd und stunnel liegen in `systemd/`. stunnel authentifiziert jede Verbindung per TLS-PSK und übergibt sie an den privaten Unix-Socket von `hosted.py`. Der Python-Dienst benötigt pyserial und Pillow (unter Ubuntu `python3-serial` und `python3-pil`). Der unprivilegierte Systembenutzer `konglo-terminal` führt den Touchdialog und bei Bedarf das originale Bambu-Netzwerkplugin aus. `send.cpp` wird mit den von `build-sender.sh` geprüften Headern und den zum SDK passenden Bibliotheken für Linux x86-64 gebaut.
 
 Die Serverkonfiguration liegt unter `KONGLO_TERMINAL_HOME/terminal.json`. Sie enthält `url`, `tokenFile`, `senderTokenFile`, `senderDirectory`, `bambuTokens`, `bridgeConfig` und `socket`. Der Webdienst und der lokale Sender verwenden eigene Schlüssel für Katalog und SDK-Anmeldung. Der Webdienst schreibt die SDK-Anmeldung atomar in das geschützte Verzeichnis `native-session` unter `PRINTER_AUTOMATION_DATA_DIR` (Eigentümer root, Gruppe konglo-terminal, Modus 2750). Der Sender liest es über den schreibgeschützten Bind-Mount der Unit. Eine Kamera-Bridge auf demselben Server kann die Datei explizit als `localSdkLoginPath` einbinden. Der SDK-Verbindungstest `terminal.py --probe DRUCKER_ID` ruft den Live-Status ab.
 

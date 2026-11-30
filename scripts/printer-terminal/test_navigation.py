@@ -16,9 +16,10 @@ class Navigation(unittest.TestCase):
         columns = (
             app.port.write.call_args.args[0].decode("latin1").rstrip("\n").split("\t")
         )
-        self.assertEqual(columns[0], "GRID")
-        self.assertEqual(len(columns), 11)
-        self.assertIn("Gerät 5", columns[9])
+        self.assertEqual(columns[2], "HOME")
+        self.assertEqual(columns[5:7], ["0", "Alle leer"])
+        self.assertEqual(len(columns), 14)
+        self.assertIn("Gerät 5", columns[13])
         app.actions[5]()
         app.choose_printer.assert_called_once_with(app.printers[5])
 
@@ -46,6 +47,7 @@ class Navigation(unittest.TestCase):
         history = Future()
         app.history = lambda p: history
         app.file = Mock()
+        app.preview = Mock(return_value=Future())
         printer = {
             "id": "p",
             "name": "P2S rechts",
@@ -56,3 +58,23 @@ class Navigation(unittest.TestCase):
         app.actions[1]()
         self.assertIn(b"Oberabstand", app.port.write.call_args.args[0])
         self.assertFalse(history.done())
+        self.assertIsNotNone(app.actions[7])
+        self.assertEqual(set(app.pictures), {0})
+
+    def test_back_from_detail_returns_to_same_page(self):
+        app = Terminal.__new__(Terminal)
+        app.seq, app.port = 3, Mock()
+        app.printer = {"id": "p", "name": "P2S"}
+        app.templates = [{"name": f"Teil {i}", "id": str(i)} for i in range(7)]
+        app.preview = Mock(return_value=Future())
+        app.file = Mock(return_value=Future())
+        app.cache = Mock()
+        app.template_page(0)
+        app.actions[6]()
+        app.actions[1]()
+        self.assertEqual(app.featured["name"], "Teil 5")
+        app.actions[7]()
+        self.assertIn(b"Teil 4", app.port.write.call_args.args[0])
+        self.assertIsNone(app.check)
+        app.actions[7]()
+        self.assertIn(b"Teil 0", app.port.write.call_args.args[0])

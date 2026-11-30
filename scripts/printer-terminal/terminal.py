@@ -39,6 +39,10 @@ class Refusal(Exception):
     pass
 
 
+class MissingResource(Refusal):
+    pass
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
@@ -65,6 +69,8 @@ def fetch(url, token, body=None, binary=False):
                 return payload
             return json.loads(response.read(2 * 1024 * 1024))
     except HTTPError as exc:
+        if exc.code == 404:
+            raise MissingResource("Vorlage oder Vorschau nicht gefunden") from None
         raise Refusal(
             {
                 401: "Anmeldung pruefen",
@@ -443,26 +449,92 @@ class Terminal:
             for k, v in (("printer", printer), ("format", fmt), ("template", template))
             if v is not None
         }
-        return fetch(self.url + "?" + urlencode(args), self.token, body, fmt == "file")
+        return fetch(
+            self.url + "?" + urlencode(args), self.token, body, fmt in ("file", "image")
+        )
 
-    def page(self, title, sub, rows, grid=False, primary=None):
+    def preview(self, template):
+        printer = self.printer["id"]
+        tid = template["id"]
+
+        def load():
+            from artwork import encode_preview, toolpath_preview
+
+            try:
+                image = self.api(printer, "image", tid)
+            except MissingResource:
+                image = toolpath_preview(
+                    self.api(printer, "file", tid), template["plate"]
+                )
+            return encode_preview(image)
+
+        return self.cache.get(("preview", printer, tid), load, 300)
+
+    def page(
+        self,
+        title,
+        sub,
+        rows,
+        *,
+        layout="LIST",
+        primary=None,
+        back=None,
+        extra=None,
+        images=None,
+        featured=None,
+    ):
         self.seq = (self.seq + 1) % 999999998 + 1
-        self.actions = [action for _, action in rows]
+        self.menu_refresh = None
+        self.check = None
+        self.back = back
+        self.featured = featured
+        self.actions = [action for _, action in rows] + [None] * (6 - len(rows))
+        self.actions.extend([extra[1] if extra else None, back])
+        slots = dict(images or {})
+        if featured:
+            slots[8] = featured
+            layout = "DETAIL"
+        self.pictures = {slot: self.preview(t) for slot, t in slots.items()}
+        self.bound = {}
         fields = [
-            "GRID" if grid else "PAGE",
+            "VIEW",
             str(self.seq),
+            layout,
             ascii_text(title)[:46],
             ascii_text(sub)[:64],
+            "1" if back else "0",
+            ascii_text(extra[0]) if extra else "",
+            str(sum(1 << slot for slot in slots)),
         ]
         for i, (caption, action) in enumerate(rows):
-            prefix = ("!" if i == primary else "") if action else "~"
+            prefix = ("!" if i == primary else "+") if action else "~"
             fields.append(prefix + ascii_text(caption)[:62] if caption else "")
         self.port.write(
-            (
-                "\t".join(fields + [""] * ((11 if grid else 9) - len(fields))) + "\n"
-            ).encode("latin1")
+            ("\t".join(fields + [""] * (14 - len(fields))) + "\n").encode("latin1")
         )
-        self.menu_refresh = None
+        self.flush_pictures()
+
+    def flush_pictures(self):
+        for slot, future in self.pictures.items():
+            if slot in self.bound or not future.done():
+                continue
+            key = "-" if future.exception() else future.result()[0]
+            self.bound[slot] = key
+            self.port.write(f"ART {self.seq} {slot} {key}\n".encode())
+
+    def send_picture(self, event):
+        if len(event) != 4 or event[1] != str(self.seq) or not event[2].isdigit():
+            return
+        slot = int(event[2])
+        if self.bound.get(slot) != event[3] or event[3] == "-":
+            return
+        key, palette, runs = self.pictures[slot].result()
+        lines = [f"PAL {self.seq} {slot} {key} {palette.hex()}\n"]
+        for offset in range(0, len(runs), 192):
+            lines.append(
+                f"RUN {self.seq} {offset} {runs[offset : offset + 192].hex()}\n"
+            )
+        self.port.write("".join(lines).encode())
 
     def home(self):
         self.printers = self.cache.get(
@@ -477,32 +549,23 @@ class Terminal:
             ("history", printer["id"]), lambda: self.api(printer["id"]), 90
         )
 
-    def tiles(self, title, sub, items, n, select, back):
-        size = 6 if len(items) <= 6 else 5
-        rows = [
-            (item["name"], lambda item=item: select(item))
-            for item in items[n : n + size]
-        ]
-        target = n + size if n + size < len(items) else 0
-        if len(items) > 6:
-            rows += [("", None)] * (5 - len(rows))
-            rows.append(
-                (
-                    "Weitere >" if target else "Erste Seite",
-                    lambda: self.tiles(title, sub, items, target, select, back),
-                )
-            )
-        rows += [("", None)] * (6 - len(rows))
-        self.page(title, sub, rows + [back], grid=True)
-
     def printer_page(self, n):
-        self.tiles(
+        self.printer_offset = n
+        has_more = len(self.printers) > 6
+        size = 5 if has_more else 6
+        rows = [
+            (p["name"], lambda p=p: self.choose_printer(p))
+            for p in self.printers[n : n + size]
+        ]
+        if has_more and n + size < len(self.printers):
+            rows.append(("Weitere Drucker", lambda: self.printer_page(n + size)))
+        self.page(
             "Drucker",
             "Gerät antippen",
-            self.printers,
-            n,
-            self.choose_printer,
-            ("Alle als geleert melden", lambda: self.confirm_empty(None)),
+            rows,
+            layout="HOME",
+            back=(lambda: self.printer_page(max(0, n - size))) if n else None,
+            extra=("Alle leer", lambda: self.confirm_empty(None)),
         )
 
     def choose_printer(self, p):
@@ -538,6 +601,8 @@ class Terminal:
         self.printer_menu()
         if not history.done():
             self.menu_refresh = (history, lambda: self.choose_printer(p))
+        for t in self.templates[:4]:
+            self.preview(t)
         if self.last:
             self.file(p, self.last)
 
@@ -551,54 +616,77 @@ class Terminal:
     def printer_menu(self):
         last = self.last
         rows = [
-            ("Letzte Vorlage wiederholen", lambda: self.choose(last))
+            ("Letzte Vorlage wiederholen", lambda: self.choose(last, self.printer_menu))
             if last
             else ("Keine vorherige Vorlage", None),
             ("Vorlage auswählen", lambda: self.template_page(0)),
             ("Als geleert melden", lambda: self.confirm_empty(self.printer)),
-            ("Zur Druckerliste", lambda: self.printer_page(0)),
         ]
         self.page(
             self.printer["name"],
             last["name"] if last else self.printer["model"],
             rows,
             primary=0 if last else 1,
+            back=lambda: self.printer_page(self.printer_offset),
+            images={0: last} if last else {},
         )
 
     def template_page(self, n):
-        self.tiles(
-            "Druckvorlagen",
-            self.printer["name"],
-            self.templates,
-            n,
-            self.choose,
-            ("Zurück", self.printer_menu),
+        size = 4
+        templates = self.templates[n : n + size]
+        rows = [
+            (t["name"], lambda t=t: self.choose(t, lambda: self.template_page(n)))
+            for t in templates
+        ]
+        pages = (len(self.templates) + size - 1) // size
+        self.page(
+            "Vorlage auswählen",
+            self.printer["name"] + (f" · {n // size + 1}/{pages}" if pages > 1 else ""),
+            rows or [("Keine passende Vorlage", None)],
+            layout="CARDS",
+            images=dict(enumerate(templates)),
+            back=(lambda: self.template_page(n - size)) if n else self.printer_menu,
+            extra=("Weiter", lambda: self.template_page(n + size))
+            if n + size < len(self.templates)
+            else None,
         )
-        if self.templates:
-            self.file(self.printer, self.templates[n])
+        if n + size < len(self.templates):
+            for t in self.templates[n + size : n + 2 * size]:
+                self.preview(t)
 
     def confirm_empty(self, p):
+        parent = self.printer_menu if p else self.home
+
         def send():
             self.page("Leermeldung", "Wird gesendet …", [])
             self.api(body={"action": "emptied", "printer": p["id"] if p else "all"})
             self.page(
                 "In Telegram gemeldet",
                 p["name"] if p else "Alle Drucker",
-                [("Zur Druckerliste", self.home)],
+                [],
+                back=parent,
             )
 
         self.page(
             "Leer melden?",
             p["name"] if p else "Alle Drucker",
-            [("Ja, in Telegram melden", send), ("Abbrechen", self.home)],
+            [("Ja, in Telegram melden", send)],
+            primary=0,
+            back=parent,
         )
 
-    def choose(self, t):
+    def choose(self, t, parent):
         p = self.printer
-        self.page(t["name"], "Material und Drucker prüfen", [])
+        self.page(t["name"], "Material und Drucker prüfen", [], back=parent, featured=t)
         download = self.file(p, t)
-        status = self.api(p["id"], "status")
-        raw = download.result()
+        status = self.cache.pool.submit(self.api, p["id"], "status")
+        self.check = (
+            download,
+            status,
+            lambda: self.review(p, t, parent, download.result(), status.result()),
+        )
+
+    def review(self, p, t, parent, raw, status):
         with tempfile.TemporaryDirectory(dir=SUPPORT) as directory:
             file = Path(directory) / "vorlage.gcode.3mf"
             file.write_bytes(raw)
@@ -616,13 +704,14 @@ class Terminal:
                             if sys.platform == "darwin"
                             else ("Profil in Bambu Studio prüfen", None)
                         ),
-                        ("Zurück", self.printer_menu),
                     ],
+                    back=parent,
+                    featured=t,
                 )
                 return
 
         def start():
-            self.page(t["name"], "Druckstart wird uebermittelt ...", [])
+            self.page(t["name"], "Druckstart wird übermittelt", [], featured=t)
             self.start(p, t, raw, plan)
 
         self.page(
@@ -632,8 +721,10 @@ class Terminal:
                 (plan["label"], None),
                 ("Platte " + str(t["plate"]) + " frei und eingesetzt?", None),
                 ("Ja, einmal drucken", start),
-                ("Abbrechen", self.printer_menu),
             ],
+            primary=2,
+            back=parent,
+            featured=t,
         )
 
     def studio(self, t, raw):
@@ -650,8 +741,9 @@ class Terminal:
             [
                 ("Dort Drucker und Platte wählen", None),
                 ("Platte " + str(t["plate"]), None),
-                ("Zurück", self.printer_menu),
             ],
+            back=self.printer_menu,
+            featured=t,
         )
 
     def start(self, p, t, raw, confirmed):
@@ -665,8 +757,9 @@ class Terminal:
                 "Auftrag am Drucker kontrollieren",
                 [
                     ("Ergebnis am Drucker geprueft", lambda: self.resolve(p)),
-                    ("Zurück", self.printer_menu),
                 ],
+                back=self.printer_menu,
+                featured=t,
             )
             return
         if active and time.time() - active[1] < 90:
@@ -714,9 +807,11 @@ class Terminal:
                 self.db.execute("UPDATE runs SET state='accepted' WHERE job=?", (job,))
         self.last = t
         self.page(
-            "An Bambu uebermittelt",
-            p["name"],
-            [(t["name"], None), ("Zurück", self.printer_menu)],
+            "Druck übertragen",
+            t["name"],
+            [],
+            back=self.printer_menu,
+            featured=t,
         )
 
     def resolve(self, p):
@@ -743,17 +838,25 @@ class Terminal:
             event = self.port.readline(128).decode("ascii", "replace").strip().split()
             if event[:2] == ["TERMINAL/1", "READY"]:
                 self.home()
+            self.flush_pictures()
+            if event[:1] == ["NEED"]:
+                self.send_picture(event)
+                continue
             if (
-                len(event) != 3
-                or event[:2] != ["TOUCH", str(self.seq)]
-                or not event[2].isdigit()
+                len(event) == 3
+                and event[:2] == ["TOUCH", str(self.seq)]
+                and event[2].isdigit()
             ):
+                row = int(event[2])
+                if row >= len(self.actions) or not self.actions[row]:
+                    continue
+                action = self.actions[row]
+                self.actions = []
+            elif self.check and all(f.done() for f in self.check[:2]):
+                action = self.check[2]
+                self.check = None
+            else:
                 continue
-            row = int(event[2])
-            if row >= len(self.actions) or self.actions[row] is None:
-                continue
-            action = self.actions[row]
-            self.actions = []
             try:
                 action()
             except (
@@ -771,7 +874,14 @@ class Terminal:
                     if isinstance(exc, Refusal)
                     else "Ergebnis am Drucker pruefen"
                 )
-                self.page("Hinweis", message, [("Zur Druckerliste", self.home)])
+                self.page(
+                    "Hinweis",
+                    self.featured["name"] if self.featured else "",
+                    [(message, None)],
+                    back=self.back
+                    or (self.printer_menu if self.featured else self.home),
+                    featured=self.featured,
+                )
 
 
 def main():
