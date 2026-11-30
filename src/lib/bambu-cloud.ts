@@ -132,16 +132,7 @@ const TASK_HISTORY_PAGE_SIZE = 100;
 const TASK_HISTORY_BATCH_SIZE = 4;
 const BAMBU_CLIENT_HEADERS: Record<string, string> = {
   Accept: "application/json",
-  "User-Agent": "bambu_network_agent/01.09.05.01",
-  "X-BBL-Agent-OS-Type": "linux",
-  "X-BBL-Agent-Version": "01.09.05.01",
-  "X-BBL-Client-Name": "OrcaSlicer",
-  "X-BBL-Client-Type": "slicer",
-  "X-BBL-Client-Version": "01.09.05.51",
-  "X-BBL-Executable-info": "{}",
-  "X-BBL-Language": "en-US",
-  "X-BBL-OS-Type": "linux",
-  "X-BBL-OS-Version": "6.2.0",
+  "User-Agent": "Konglo-Digital/1.0 (+https://digital.konglomerat.org)",
 };
 const MAKERWORLD_CLIENT_HEADERS: Record<string, string> = {
   Accept: "application/json",
@@ -356,24 +347,9 @@ const requestJsonFrom = async <T>(
   });
 
   if (!response.ok) {
-    let details = "";
-    try {
-      const text = await response.text();
-      if (text) {
-        try {
-          const parsed = JSON.parse(text) as {
-            message?: string;
-            error?: string;
-          };
-          details = parsed.message ?? parsed.error ?? text;
-        } catch {
-          details = text;
-        }
-      }
-    } catch {
-      // ignore error body parsing
-    }
-
+    const problem = await response.json().catch(() => null);
+    const message = problem?.message ?? problem?.error;
+    const details = typeof message === "string" ? message.slice(0, 240) : "";
     const suffix = details ? ` ${details}` : "";
     throw new BambuApiError(
       `BambuLab API request failed (${response.status}).${suffix}`,

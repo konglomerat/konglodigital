@@ -468,3 +468,13 @@ Kamerastream auf `tools.konglomerat.org` und das dortige Deployment sind noch
 nicht verifiziert. Für die vier bekannten Drucker ist lokal bereits
 `.data/printer-bridge-runtime/server-config.json` vorbereitet (ohne Zugangstokens).
 Die Datei bleibt außerhalb von Git und Docker-Build-Kontext.
+
+### Private Verbindung auf demselben Server
+
+Die Web-App kann den Kameradienst über `PRINTER_BRIDGE_SOCKET` erreichen. Der
+absolute Pfad bezeichnet einen Unix-Socket in einem privat eingebundenen
+Verzeichnis. In Produktion leitet `konglo-printer-bridge.socket` über
+`systemd-socket-proxyd` an den Compose-Port auf `127.0.0.1:8787` weiter.
+Der Bearer-Token gilt auch für diesen Transport. Der Worker läuft im selben
+Compose-Projekt unter `/srv/konglo-printer`. Der separate Datenspeicher für
+Fotos und Entwürfe liegt dort im Unterverzeichnis `data`.

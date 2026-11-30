@@ -36,7 +36,7 @@ async function cloudSession(camera, signal) {
   const api = async endpoint => {
     const response = await fetch(`https://api.bambulab.com${endpoint}`, { headers: {
       Authorization: `Bearer ${stored.token}`, Accept: 'application/json',
-      'User-Agent': 'bambu_network_agent/02.08.02.61', 'X-BBL-Client-Name': 'BambuStudio', 'X-BBL-Client-Type': 'slicer', 'X-BBL-OS-Type': 'linux',
+      'User-Agent': 'Konglo-Digital/1.0 (+https://digital.konglomerat.org)',
     }, signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]), redirect: 'error' });
     if (!response.ok) throw new Error('Bambu cloud login unavailable');
     return response.json();

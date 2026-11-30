@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import path from "node:path";
+import { Agent } from "undici";
 import sharp from "sharp";
 import { AutomationError } from "./auth";
 import { readLimitedBody } from "./templates";
@@ -9,8 +11,11 @@ import type { MaterialRequirement, MaterialSlot } from "./material";
 
 import { getCameraCloudCredentials } from "@/lib/bambu-cloud";
 
+const socketPath = process.env.PRINTER_BRIDGE_SOCKET;
+const localDispatcher = socketPath && path.isAbsolute(socketPath) ? new Agent({ socketPath }) : undefined;
+
 function bridgeConfig() {
-  const raw = process.env.PRINTER_BRIDGE_URL;
+  const raw = localDispatcher ? "http://localhost" : process.env.PRINTER_BRIDGE_URL;
   const token = process.env.PRINTER_BRIDGE_TOKEN;
   if (!raw || !token || token.length < 32) throw new AutomationError("Der Drucker-Dienst ist noch nicht eingerichtet.", 503);
   const url = new URL(raw);
@@ -23,10 +28,12 @@ function bridgeConfig() {
 
 async function bridgeRequest(endpoint: string, init?: RequestInit, timeout = 15_000) {
   const { url, token } = bridgeConfig();
-  const response = await fetch(`${url.toString().replace(/\/$/, "")}${endpoint}`, {
+  const options = {
     ...init, headers: { ...init?.headers, Authorization: `Bearer ${token}` },
     cache: "no-store", redirect: "error", signal: AbortSignal.timeout(timeout),
-  });
+    dispatcher: localDispatcher,
+  } as const;
+  const response = await fetch(`${url.toString().replace(/\/$/, "")}${endpoint}`, options);
   if (!response.ok) {
     const details = await readLimitedBody(response.body, 4096).then(body => JSON.parse(body.toString())).catch(() => null);
     if (details?.code === "LIGHT_UNCONFIRMED") throw new AutomationError("Die Druckerbeleuchtung konnte nicht als eingeschaltet bestätigt werden. Es wurde kein neues Foto aufgenommen.", 503);
