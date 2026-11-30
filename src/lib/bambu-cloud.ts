@@ -801,6 +801,15 @@ export async function getCameraCloudCredentials() {
   return { token, expiresAt: Math.min(tokenCache?.expiresAt ?? Date.now() + 300_000, Date.now() + 300_000) };
 }
 
+// Only the co-located native SDK reads this login from the private sender volume.
+export async function getNativeSenderLogin() {
+  const token = await getAccessToken();
+  const refreshToken = tokenCache?.refreshToken || process.env.BAMBULAB_REFRESH_TOKEN;
+  if (!refreshToken) throw new Error("Native sender login needs renewal");
+  const expiry = tokenCache?.expiresAt;
+  return { token, refreshToken, expiresAt: expiry && Number.isFinite(expiry) ? expiry : Date.now() + 300_000 };
+}
+
 const requestJsonAuthenticated = async <T>(url: string, body?: unknown) => {
   const token = await getAccessToken();
   try {
