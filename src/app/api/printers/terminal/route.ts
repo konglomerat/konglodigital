@@ -39,6 +39,13 @@ async function catalog() {
 export const GET = (req: NextRequest) => handle(req, async () => {
   const id = req.nextUrl.searchParams.get("printer");
   const printers = await fetchPrinterMetadataCached();
+  if (!id && req.nextUrl.searchParams.get("format") === "index") {
+    const templates = await catalog();
+    return NextResponse.json({ printers: printers.map(({ id, name, model }) => ({
+      id, name, model, templates: templates.filter(t => normalizePrinterModel(t.model) === normalizePrinterModel(model))
+        .map(({ id, name, plate }) => ({ id, name, plate })),
+    })) }, { headers });
+  }
   if (!id) return NextResponse.json({ printers: printers.map(({id,name,model}) => ({id,name,model})) }, { headers });
   const printer = printers.find(p => p.id === id);
   if (!printer) throw new AutomationError("Drucker unbekannt.", 404);
