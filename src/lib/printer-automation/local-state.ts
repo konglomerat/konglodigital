@@ -47,13 +47,15 @@ export async function saveLastPrinterPhoto(printerId: string, jpeg: Buffer, capt
   });
 }
 
-export const readPhotoBedCheck = (printerId: string) => read<PhotoBedCheck>(location(printerId, "bed-check"), 8192);
+// Earlier verdicts used a different interpretation of build plate markings.
+const bedCheckFile = (printerId: string) => location(printerId, "bed-check-v2");
+export const readPhotoBedCheck = (printerId: string) => read<PhotoBedCheck>(bedCheckFile(printerId), 8192);
 export async function savePhotoBedCheck(printerId: string, check: PhotoBedCheck) {
   return locked(`photo:${printerId}`, async () => {
     const photo = await readLastPrinterPhoto(printerId);
     // A slow analysis must never become the verdict for a newer camera frame.
     if (!photo || photo.sha256 !== check.imageHash || photo.capturedAt !== check.capturedAt) return false;
-    await write(location(printerId, "bed-check"), check);
+    await write(bedCheckFile(printerId), check);
     return true;
   });
 }
