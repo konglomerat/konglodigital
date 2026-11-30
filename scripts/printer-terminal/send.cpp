@@ -68,6 +68,7 @@ int main(int argc, char **argv) {
     std::atomic<long long> seen{0};
     api<int(*)(void*,BBL::OnServerConnectedFn)>(lib,"bambu_network_set_on_server_connected_fn")(agent,[&](int rc,int reason){ diag("callback",rc);diag("reason",reason);connected=rc==0; });
     const bool checkMaterial = cfg.contains("expectedSlot");
+    const auto expectedNozzles = checkMaterial ? Json::parse(cfg.at("nozzles").get<std::string>()) : Json::array();
     std::atomic<bool> materialOK{!checkMaterial};
     Json liveReport = Json::object();
     std::mutex reportLock;
@@ -80,7 +81,7 @@ int main(int argc, char **argv) {
             if (p.value("command", std::string{}) != "push_status") return;
             std::lock_guard<std::mutex> lock(reportLock);
             liveReport.merge_patch(p);
-            materialOK = matchesLiveSlot(liveReport, cfg.at("expectedSlot"));
+            materialOK = matchesLiveSlot(liveReport, cfg.at("expectedSlot"), expectedNozzles);
         }
         if (p.contains("gcode_state") && p["gcode_state"].is_string()) {
             idle=p["gcode_state"]=="IDLE" || p["gcode_state"]=="FINISH";

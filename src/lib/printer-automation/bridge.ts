@@ -83,7 +83,7 @@ export async function capturePrinterImage(printerId: string, source: "manual-sna
   return { jpeg, capturedAt, hash: createHash("sha256").update(raw).digest("hex") };
 }
 
-export async function dispatchPrint(runId: string, template: PrintTemplate, file: Buffer, imageCapturedAt: string, material: { requirement: MaterialRequirement; slot: MaterialSlot; observedAt: string }) {
+export async function dispatchPrint(runId: string, template: PrintTemplate, file: Buffer, imageCapturedAt: string, material: { requirement: MaterialRequirement; slot: MaterialSlot; nozzles: { extruder: number; diameter: number }[]; observedAt: string }) {
   if (createHash("sha256").update(file).digest("hex") !== template.sha256) throw new Error("Template integrity mismatch");
   const response = await bridgeRequest(`/v1/printers/${encodeURIComponent(template.printer_id)}/start`, {
     method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": runId },

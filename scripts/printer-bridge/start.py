@@ -39,10 +39,12 @@ def dispatch(request, bridge, bridge_path, directory):
     config_file = open_catalog_file(raw, dest)
     material = request["material"]
     plan = material_plan(dest, request["plate"], {
-        "confirmed": True, "slots": [material["slot"]], "observedAt": material["observedAt"],
+        "confirmed": True, "slots": [material["slot"]], "nozzles": material.get("nozzles", []), "observedAt": material["observedAt"],
     })
     mapping = json.loads(plan["mapping"])
-    if plan["ams"] != request["useAms"] or mapping != (request["amsMapping"] if plan["ams"] else [-1]):
+    used_slots = [slot for slot in mapping if slot != -1]
+    used_tools = [entry for entry in json.loads(plan["mappingInfo"]) if entry["filamentId"]]
+    if len(used_tools) != 1 or plan["ams"] != request["useAms"] or used_slots != request["amsMapping"]:
         raise Refusal("Materialzuordnung geändert")
     sdk_call(native_config(bridge_path, printer), {"id": printer["id"], "name": printer["model"]},
              directory, "print", {**plan, "expectedSlot": material["slot"], "deadlineMs": int(deadline * 1000), "file": str(dest),

@@ -103,7 +103,8 @@ export function createBridgeServer(config, { capture = camera => camera.type ===
         || !['PETG', 'PLA', 'ABS', 'ASA', 'TPU', 'TPU-AMS', 'PA', 'PC'].includes(requirement.type)
         || !/^[0-9A-F]{6}$/.test(requirement.color ?? '') || ![0.2, 0.4, 0.6, 0.8].includes(requirement.nozzle)
         || !['auto', 'ams', 'external'].includes(requirement.source)
-        || slot.type !== requirement.type || slot.nozzle !== requirement.nozzle || slot.present !== true || slot.extruder !== 0
+        || slot.type !== requirement.type || slot.nozzle !== requirement.nozzle || slot.present !== true
+        || !(normalizeModel(model) === 'H2D' ? useAms && [0, 1].includes(slot.extruder) : slot.extruder === 0)
         || typeof slot.profile !== 'string' || !slot.profile || slot.profile.length > 100
         || (requirement.source !== 'auto' && requirement.source !== slot.source)
         || (useAms ? slot.source !== 'ams' || !Number.isInteger(slot.id) || slot.id < 0 || slot.id > 15 || amsMapping.length !== 1 || amsMapping[0] !== slot.id

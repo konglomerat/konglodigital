@@ -1,3 +1,4 @@
+import { XMLParser } from "fast-xml-parser";
 import { createHash } from "node:crypto";
 import { strFromU8, unzipSync } from "fflate";
 import { AutomationError } from "./auth";
@@ -43,23 +44,53 @@ export function inspectPrintFile(bytes: Uint8Array, fileName: string, expectedMo
   return { model, plate, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
 
-// A slot assignment cannot change temperatures, flow or tool paths in sliced G-code.
-// Until plate/tool metadata is fully supported, accept only single-filament,
-// single-extruder files with a matching preset ID, including Basic versus HF.
+type SliceFilament = { id: string; used_g?: string; used_m?: string; tray_info_idx: string; type: string; color: string };
+type SlicePlate = { metadata: { key: string; value: string }[]; filament?: SliceFilament[] };
+
+export function plateMaterial(bytes: Uint8Array, model: string, plate: number) {
+  const entries = unzipSync(bytes, { filter: entry => ["Metadata/project_settings.config", "Metadata/slice_info.config"].includes(entry.name)
+    && entry.originalSize <= 1024 * 1024 });
+  const cfg = JSON.parse(strFromU8(entries["Metadata/project_settings.config"]));
+  const profiles = cfg.filament_ids, types = cfg.filament_type;
+  const dual = normalizePrinterModel(model) === "H2D";
+  if (!Array.isArray(profiles) || !profiles.length || profiles.length > 16 || !Array.isArray(types) || types.length !== profiles.length
+    || !Array.isArray(cfg.nozzle_diameter) || cfg.nozzle_diameter.length !== (dual ? 2 : 1)) return null;
+  const diameters: number[] = cfg.nozzle_diameter.map(Number);
+  if (!diameters.every(d => [0.2, 0.4, 0.6, 0.8].includes(d))) return null;
+  let index = 0, extruder = 0, color = "";
+  const xml = entries["Metadata/slice_info.config"];
+  if (xml) {
+    const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "", processEntities: false,
+      isArray: name => ["plate", "metadata", "filament"].includes(name) });
+    const parsed: SlicePlate[] = parser.parse(strFromU8(xml)).config?.plate ?? [];
+    const selected = parsed.filter(p => p.metadata?.some(m => m.key === "index" && m.value === String(plate)));
+    if (selected.length !== 1) return null;
+    const used = selected[0].filament?.filter(f => Number(f.used_g) > 0 || Number(f.used_m) > 0);
+    if (used?.length !== 1) return null;
+    const filament = used[0];
+    index = Number(filament.id) - 1;
+    if (!Number.isInteger(index) || index < 0 || index >= profiles.length || profiles[index] !== filament.tray_info_idx
+      || types[index] !== filament.type || !/^#[0-9a-f]{6}$/i.test(filament.color)) return null;
+    color = filament.color.slice(1).toUpperCase();
+    if (dual) {
+      const metadata = Object.fromEntries(selected[0].metadata.map(m => [m.key, m.value]));
+      const tool = metadata.filament_maps?.trim().split(/\s+/)[index];
+      if (!["1", "2"].includes(tool) || metadata.enable_filament_dynamic_map !== "false"
+        || metadata.nozzle_volume_type?.trim().split(/\s+/).join(" ") !== "0 0") return null;
+      extruder = tool === "1" ? 1 : 0;
+    }
+  } else if (dual || profiles.length !== 1) return null;
+  if (!profiles[index] || !types[index]) return null;
+  return { extruder, color, profile: String(profiles[index]), type: String(types[index]), nozzle: diameters[dual ? 1 - extruder : 0],
+    nozzles: diameters.map((diameter, i) => ({ extruder: dual ? 1 - i : i, diameter })) };
+}
+
 export function validatePrintMaterial(bytes: Uint8Array, fileName: string, model: string, plate: number,
-  requirement: MaterialRequirement, slot: MaterialSlot) {
+  requirement: MaterialRequirement, slot: MaterialSlot, layout = plateMaterial(bytes, model, plate)) {
   inspectPrintFile(bytes, fileName, model, plate);
-  const entries = unzipSync(bytes, { filter: entry => entry.name === "Metadata/project_settings.config" });
-  const config = JSON.parse(strFromU8(entries["Metadata/project_settings.config"]));
-  const types = config.filament_type, profiles = config.filament_ids, nozzles = config.nozzle_diameter;
-  if (/^H2/.test(normalizePrinterModel(model)) || slot.extruder !== 0)
-    return "Die Werkzeugzuordnung dieser Druckdatei mit mehreren Extrudern ist noch nicht unterstützt.";
-  if (!Array.isArray(types) || types.length !== 1 || types[0] !== requirement.type)
-    return "Die Druckdatei muss mit genau einem Filament des gewünschten Materials geslicet sein.";
-  if (!Array.isArray(nozzles) || nozzles.length !== 1 || Number(nozzles[0]) !== requirement.nozzle)
-    return "Die Düsengröße der geslicten Druckdatei passt nicht zur Materialvorgabe.";
-  if (!slot.profile || !Array.isArray(profiles) || profiles.length !== 1 || profiles[0] !== slot.profile)
-    return "Das Filamentprofil der Druckdatei passt nicht zur Spule (z. B. PETG Basic/HF). Bitte passend slicen.";
+  if (!layout || layout.extruder !== slot.extruder) return "Die Werkzeugzuordnung der geslicten Platte passt nicht zur Zuführung.";
+  if (layout.type !== requirement.type || layout.nozzle !== requirement.nozzle || layout.profile !== slot.profile)
+    return "Material, Filamentprofil oder Düse passen nicht zur geslicten Platte.";
   return null;
 }
 

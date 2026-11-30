@@ -4,7 +4,8 @@
 #include <cctype>
 #include <nlohmann/json.hpp>
 
-inline bool matchesLiveSlot(const nlohmann::json &report, const nlohmann::json &slot) {
+inline bool matchesLiveSlot(const nlohmann::json &report, const nlohmann::json &slot,
+                            const nlohmann::json &expectedNozzles) {
     using Json = nlohmann::json;
     const auto equalNumber = [](const Json &value, double expected) {
         if (value.is_number()) return value.get<double>() == expected;
@@ -27,7 +28,22 @@ inline bool matchesLiveSlot(const nlohmann::json &report, const nlohmann::json &
                tray.at("tray_type") == slot.at("type") && tray.at("tray_info_idx") == slot.at("profile");
     };
     try {
-        if (!equalNumber(report.at("nozzle_diameter"), slot.at("nozzle").get<double>())) return false;
+        const bool dual = !expectedNozzles.empty();
+        if (dual) {
+            if (slot.at("source") != "ams" || expectedNozzles.size() != 2) return false;
+            const auto &device = report.at("device");
+            for (const auto &expected : expectedNozzles) {
+                bool installed = false;
+                for (const auto &tool : device.at("extruder").at("info")) {
+                    if (tool.at("id") != expected.at("id") || !(tool.at("info").get<int>() & 8)) continue;
+                    for (const auto &nozzle : device.at("nozzle").at("info")) {
+                        if (nozzle.at("id") == tool.at("hnow") && equalNumber(nozzle.at("diameter"), expected.at("diameter").get<double>()))
+                            installed = true;
+                    }
+                }
+                if (!installed) return false;
+            }
+        } else if (!equalNumber(report.at("nozzle_diameter"), slot.at("nozzle").get<double>())) return false;
         const auto &ams = report.at("ams");
         if (slot.at("source") == "external")
             return equalNumber(ams.at("tray_now"), 254) && equalNumber(report.at("hw_switch_state"), 1) && matches(report.at("vt_tray"));
@@ -36,6 +52,11 @@ inline bool matchesLiveSlot(const nlohmann::json &report, const nlohmann::json &
             !present(ams.at("ams_exist_bits"), id / 4) || !present(ams.at("tray_exist_bits"), id)) return false;
         for (const auto &unit : ams.at("ams")) {
             if (!equalNumber(unit.at("id"), id / 4)) continue;
+            if (dual) {
+                const auto routing = unit.at("info").get<std::string>();
+                if (routing.size() < 3 || routing.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos
+                    || std::stoi(routing.substr(routing.size() - 3, 1), nullptr, 16) != slot.at("extruder").get<int>()) return false;
+            }
             for (const auto &tray : unit.at("tray"))
                 if (equalNumber(tray.at("id"), id % 4)) return matches(tray);
         }

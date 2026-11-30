@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
 import * as fflate from 'fflate';
+import * as xml from 'fast-xml-parser';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -217,7 +218,7 @@ test('cross-origin admin writes are rejected and worker secrets fail closed', as
 });
 
 const auth = authFor({ id: 'u' }, ['admin']);
-const templates = compile('src/lib/printer-automation/templates.ts', { 'node:crypto': { createHash }, fflate, './auth': auth, './decision': decisions, './types': types });
+const templates = compile('src/lib/printer-automation/templates.ts', { 'fast-xml-parser': xml, 'node:crypto': { createHash }, fflate, './auth': auth, './decision': decisions, './types': types });
 test('history is filtered per printer and a task from another printer cannot be selected', async () => {
   let payload = { hits: [{ id: 123, deviceId: 'p1', title: 'Own', cover: 'https://example.test/plate.png', plateIndex: 3, amsMapping: [1, -1] }, { id: 456, deviceId: 'p2', title: 'Other' }], total: 22 };
   let requested;
@@ -590,11 +591,31 @@ test('dual-extruder material uses the bound nozzle and never guesses external ro
   assert.equal(inv.slots.length, 1); assert.equal(inv.slots[0].nozzle, 0.6);
   assert.equal(materials.selectMaterial(inv, materials.DEFAULT_MATERIAL, now).ready, false);
 });
-test('sliced file must match single-material type, preset and nozzle; H2 tool mapping remains blocked', () => {
+test('sliced file must match single-material type, preset and nozzle', () => {
   const slot = materials.parseMaterialInventory(externalReport(), 'P1S', iso(now), true).slots[0];
   const check = patch => templates.validatePrintMaterial(materialZip(patch), 'part.gcode.3mf', 'P1S', 1, materials.DEFAULT_MATERIAL, slot);
   assert.equal(check({}), null);
   for (const patch of [{ filament_type: ['PLA'] }, { filament_type: ['PETG', 'PETG'] }, { filament_ids: ['GFG02'] }, { nozzle_diameter: ['0.6'] }, { nozzle_diameter: null }]) assert.equal(typeof check(patch), 'string');
+});
+
+test('H2D uses the filament consumed on the selected plate and its fixed physical tool', () => {
+  const model = 'Bambu Lab H2D';
+  const build = (maps, dynamic = 'false', extra = '') => zip(model, {
+    'Metadata/project_settings.config': fflate.strToU8(JSON.stringify({ printer_model: model, filament_ids: ['unused', 'GFG03'],
+      filament_type: ['PLA', 'PETG'], nozzle_diameter: ['0.8', '0.4'] })),
+    'Metadata/slice_info.config': fflate.strToU8(`<config><plate><metadata key="index" value="1"/>
+      <metadata key="filament_maps" value="${maps}"/><metadata key="enable_filament_dynamic_map" value="${dynamic}"/>
+      <metadata key="nozzle_volume_type" value="0 0"/><filament id="2" type="PETG" color="#000000" tray_info_idx="GFG03" used_g="3"/>${extra}</plate></config>`),
+  });
+  const slot = { ...materials.parseMaterialInventory(externalReport(), 'P1S', iso(now), true).slots[0], profile: 'GFG03', extruder: 0 };
+  const b = build('1 2');
+  const layout = templates.plateMaterial(b, model, 1);
+  assert.equal(layout.extruder, 0); assert.equal(layout.nozzle, 0.4);
+  assert.equal(templates.validatePrintMaterial(b, 'part.gcode.3mf', model, 1, materials.DEFAULT_MATERIAL, slot), null);
+  assert.ok(templates.validatePrintMaterial(b, 'part.gcode.3mf', model, 1, materials.DEFAULT_MATERIAL, { ...slot, extruder: 1 }));
+  assert.equal(templates.plateMaterial(build('1 0'), model, 1), null);
+  assert.equal(templates.plateMaterial(build('1 2', 'true'), model, 1), null);
+  assert.equal(templates.plateMaterial(build('1 2', 'false', '<filament id="1" used_m="1"/>'), model, 1), null);
 });
 
 test('ordinary printer endpoint does not expose admin material inventory', async () => {

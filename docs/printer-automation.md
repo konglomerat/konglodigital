@@ -402,20 +402,16 @@ Spulenbezeichnungen allein reichen nicht. Schwarz schließt neutrale dunkle
 Herstellerfarben bis RGB 32 ein, aber kein Grau. Farbe und Typ stammen aus den
 Druckermeldungen; die Kamera identifiziert das Material nicht.
 
-Vor Kamera/Analyse und erneut nach deren Abschluss werden Bestand und die dem
-Extruder zugeordnete Düse geprüft. Die `.gcode.3mf` muss genau ein Filament und
-eine Düse enthalten; Materialtyp, Filament-Preset-ID (z. B. PETG Basic versus HF)
-und Düsengröße müssen passen. Die Automatik slicet nicht um. Fehlende Metadaten,
-Mehrmaterialdateien und noch nicht implementierte H2-Werkzeugzuordnungen blockieren
-den Start, auch im Testbetrieb. Der H2D-Materialbestand ist trotzdem sichtbar.
-Klassische Vierfach-AMS werden unterstützt; unbekannte AMS-Topologien und externe
-H2-Zuführungen werden nicht geraten. Bei mehreren passenden Spulen kann noch eine
-Profilabweichung der zuerst ausgewählten Spule den Start blockieren.
+Für die Serie zählt das auf der gewählten Platte tatsächlich verbrauchte Filament.
+Weitere Profile im Projekt sind zulässig. Die Automatik prüft Materialtyp, Farbe,
+Filament-Preset, Düsengröße und die in Bambu Studio festgelegte Werkzeugzuordnung.
+Beim H2D unterstützt sie Platten mit einem verwendeten Filament, fester Zuordnung
+zu einem der beiden Extruder und Zuführung über ein klassisches Vierfach-AMS.
+Beide installierten Düsen müssen zum Slice passen.
 
-Ein künftiger signierter Startadapter erhält die konkrete Auswahl samt Vorgabe,
-Beobachtungszeit und `requireFreshMaterial: true`. Er muss unmittelbar vor dem
-Hardwarebefehl nochmals Material, Düse und Leerlauf prüfen. Ohne diesen Adapter
-bleibt `canStart` aus; die Materialauswahl aktiviert keine Drucke.
+Der Startadapter erstellt die AMS-Zuordnung für die Filamentnummer der Platte.
+Der native Sender prüft unmittelbar vor dem Start den Leerlauf, die erwartete Spule,
+die Düsen und beim H2D die AMS-Verbindung zum gewählten Extruder.
 
 ## Docker auf dem Server
 

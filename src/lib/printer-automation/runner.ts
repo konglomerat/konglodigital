@@ -11,8 +11,8 @@ import { savePhotoBedCheck } from "./local-state";
 import { inspectPrinterBed, printerBedVisionModel } from "./vision";
 import { AUTOMATION_BUCKET, MAX_IMAGE_AGE_MS, type Automation, type PrintTemplate } from "./types";
 
-import { DEFAULT_MATERIAL, parseMaterialRequirement, selectMaterial } from "./material";
-import { validatePrintMaterial } from "./templates";
+import { colorMatches, DEFAULT_MATERIAL, parseMaterialRequirement, selectMaterial } from "./material";
+import { plateMaterial, validatePrintMaterial } from "./templates";
 
 async function deliverClearanceNotice(db: ReturnType<typeof createSupabaseAdminClient>, automation: Automation, token: string, name: string) {
   if (automation.clearance_notice_revision !== automation.revision || !automation.last_run_id
@@ -158,9 +158,19 @@ export async function runAutomationTick() {
         await save({ idle_since: null, clear_since: null, last_message: "Status oder Bild ist nicht mehr aktuell. Prüfung beginnt erneut." });
         return { printerId, result: "recheck-failed" };
       }
-      const finalMaterial = selectMaterial(finalPrinter?.materialInventory, requirement, Date.now());
+      const layout = plateMaterial(bytes, template.model, template.plate);
+      const inventory = finalPrinter?.materialInventory;
+      const nozzlesMatch = layout && layout.nozzles.every(n => inventory?.nozzles.some(installed =>
+        installed.extruder === n.extruder && installed.diameter === n.diameter));
+      if (!nozzlesMatch) {
+        await save({ clear_since: null, last_message: "Werkzeugzuordnung oder installierte Düsen passen nicht zur geslicten Platte." });
+        return { printerId, result: "material-recheck-failed" };
+      }
+      const compatible = inventory && { ...inventory, slots: inventory.slots.filter(s => s.extruder === layout.extruder
+        && s.profile === layout.profile && (!layout.color || colorMatches(s.color, layout.color))) };
+      const finalMaterial = selectMaterial(compatible, requirement, Date.now());
       const materialError = finalMaterial.slot
-        ? validatePrintMaterial(bytes, template.file_name, template.model, template.plate, requirement, finalMaterial.slot)
+        ? validatePrintMaterial(bytes, template.file_name, template.model, template.plate, requirement, finalMaterial.slot, layout)
         : finalMaterial.message;
       if (!finalMaterial.ready || materialError) {
         await save({ clear_since: null, last_message: materialError ?? finalMaterial.message });
@@ -182,7 +192,7 @@ export async function runAutomationTick() {
       if (!reserved) return { printerId, result: "configuration-changed" };
       dispatchReserved = true;
       reservedId = runId;
-      const receipt = await dispatchPrint(runId, template, bytes, image.capturedAt, { requirement, slot: finalMaterial.slot!, observedAt: finalPrinter!.materialInventory!.observedAt });
+      const receipt = await dispatchPrint(runId, template, bytes, image.capturedAt, { requirement, slot: finalMaterial.slot!, nozzles: inventory!.nozzles, observedAt: finalPrinter!.materialInventory!.observedAt });
       const message = receipt === "accepted" ? "Start übermittelt. Warte auf Bestätigung des Auftrags durch den Drucker."
         : receipt === "rejected" ? "Drucker hat den Start abgelehnt. Einrichtung prüfen." : "Rückmeldung zum Druckstart unklar. Kein automatischer Wiederholungsversuch.";
       await updateRun(receipt, message, runId);
