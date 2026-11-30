@@ -1,0 +1,10 @@
+[Unit]
+Description=Aktive 3D-Drucke auf Druckfehler prüfen
+After=docker.service
+[Service]
+Type=oneshot
+Environment=KONGLO_TERMINAL_HOME=/var/lib/konglo-terminal
+ExecStartPre=/usr/bin/setpriv --reuid=konglo-terminal --regid=konglo-terminal --init-groups /usr/bin/python3 /opt/konglo-terminal/terminal.py --refresh-login
+ExecStart=/usr/bin/docker exec -i -w /app konglo-printer-worker-1 node --input-type=module - --monitor
+StandardInput=file:/srv/konglo-printer/monitor-worker.mjs
+TimeoutStartSec=600

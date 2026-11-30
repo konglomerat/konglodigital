@@ -6,6 +6,9 @@ import json
 import os
 import secrets
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from collections import OrderedDict
 import subprocess
 import sys
 import tempfile
@@ -24,7 +27,12 @@ import serial
 from serial.tools.list_ports import comports
 
 MAX_FILE = 50 * 1024 * 1024
-SUPPORT = Path.home() / "Library/Application Support/Konglo-Druckterminal"
+SUPPORT = Path(
+    os.environ.get(
+        "KONGLO_TERMINAL_HOME",
+        Path.home() / "Library/Application Support/Konglo-Druckterminal",
+    )
+)
 
 
 class Refusal(Exception):
@@ -68,19 +76,11 @@ def fetch(url, token, body=None, binary=False):
 
 
 def ascii_text(value):
-    for old, new in (
-        ("ä", "ae"),
-        ("ö", "oe"),
-        ("ü", "ue"),
-        ("Ä", "Ae"),
-        ("Ö", "Oe"),
-        ("Ü", "Ue"),
-        ("ß", "ss"),
-        ("·", "/"),
-    ):
-        value = value.replace(old, new)
     return " ".join(
-        unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode().split()
+        unicodedata.normalize("NFC", value)
+        .encode("latin1", "replace")
+        .decode("latin1")
+        .split()
     )
 
 
@@ -247,6 +247,14 @@ def open_catalog_file(raw, dest):
     return cfg
 
 
+def refresh_login(cfg):
+    fetch(
+        cfg["url"].rstrip("/") + "/api/internal/printer-automation/terminal-session",
+        Path(cfg["senderTokenFile"]).read_text().strip(),
+        {},
+    )
+
+
 def sdk_call(cfg, printer, directory, mode, params=None):
     camera = next(
         (
@@ -259,6 +267,9 @@ def sdk_call(cfg, printer, directory, mode, params=None):
     )
     if not camera:
         raise Refusal("Bambu-Anbindung fehlt")
+    native = cfg.get("senderDirectory")
+    if native:
+        refresh_login(cfg)
     auth = json.loads(Path(cfg["bambuTokens"]).read_text())
     ttl = int(auth["expiresAt"] / 1000 - time.time())
     if ttl < 60:
@@ -299,44 +310,59 @@ def sdk_call(cfg, printer, directory, mode, params=None):
     for key in ("file", "configFile"):
         if key in request:
             request[key] = "/job/" + Path(request[key]).name
-    command = [
-        camera["dockerPath"],
-        "run",
-        "--rm",
-        "--init",
-        "--platform",
-        "linux/arm64",
-        "--cap-drop",
-        "ALL",
-        "--security-opt",
-        "no-new-privileges",
-        "-i",
-        "-e",
-        "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
-        "-e",
-        "SSL_CERT_DIR=/etc/ssl/certs",
-        "-e",
-        "CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt",
-        "-v",
-        camera["networkSdkDirectory"] + ":/sdk:ro",
-        "-v",
-        camera["certificateDirectory"]
-        + ":/Applications/BambuStudio.app/Contents/Resources/cert:ro",
-        "-v",
-        str(SUPPORT / "druck-sender-linux") + ":/sender:ro",
-        "-v",
-        str(directory) + ":/job",
-        "-w",
-        "/job",
-        camera["dockerImage"],
-        "qemu-x86_64",
-        "-L",
-        "/amd64",
-        "/sender",
-        mode,
-    ]
+    if not native:
+        command = [
+            camera["dockerPath"],
+            "run",
+            "--rm",
+            "--init",
+            "--platform",
+            "linux/arm64",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "-i",
+            "-e",
+            "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
+            "-e",
+            "SSL_CERT_DIR=/etc/ssl/certs",
+            "-e",
+            "CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt",
+            "-v",
+            camera["networkSdkDirectory"] + ":/sdk:ro",
+            "-v",
+            camera["certificateDirectory"]
+            + ":/Applications/BambuStudio.app/Contents/Resources/cert:ro",
+            "-v",
+            str(SUPPORT / "druck-sender-linux") + ":/sender:ro",
+            "-v",
+            str(directory) + ":/job",
+            "-w",
+            "/job",
+            camera["dockerImage"],
+            "qemu-x86_64",
+            "-L",
+            "/amd64",
+            "/sender",
+            mode,
+        ]
+    environment = None
+    if native:
+        request["directory"] = str(directory)
+        for key in ("file", "configFile"):
+            if key in request:
+                request[key] = str(directory / Path(request[key]).name)
+        command = [str(Path(native) / "sender"), mode]
+        environment = dict(
+            os.environ,
+            KONGLO_SDK_DIRECTORY=native,
+            LD_LIBRARY_PATH=native,
+            SSL_CERT_FILE="/etc/ssl/certs/ca-certificates.crt",
+        )
     result = subprocess.run(
         command,
+        env=environment,
         input=json.dumps(request) + "\n",
         text=True,
         stdout=subprocess.DEVNULL,
@@ -363,8 +389,39 @@ def sdk_call(cfg, printer, directory, mode, params=None):
         raise RuntimeError("Druckergebnis unklar")
 
 
+class Preload:
+    """Share in-flight reads across screens and keep only two print files."""
+
+    def __init__(self):
+        self.pool = ThreadPoolExecutor(max_workers=3)
+        self.lock = threading.Lock()
+        self.entries = OrderedDict()
+
+    def get(self, key, read, ttl):
+        now = time.monotonic()
+        with self.lock:
+            entry = self.entries.get(key)
+            if entry:
+                timestamp, future = entry
+                if not future.done() or (
+                    now - timestamp < ttl and future.exception() is None
+                ):
+                    self.entries.move_to_end(key)
+                    return future
+            future = self.pool.submit(read)
+            self.entries[key] = now, future
+            self.entries.move_to_end(key)
+            family = key[0]
+            keys = [k for k in self.entries if k[0] == family]
+            for old in keys[: -(2 if family == "file" else 32)]:
+                self.entries.pop(old)
+            return future
+
+
 class Terminal:
-    def __init__(self, cfg, port):
+    def __init__(self, cfg, port, cache=None):
+        self.cache = cache if cache is not None else Preload()
+        self.menu_refresh = None
         self.cfg, self.port = cfg, port
         self.url = cfg["url"].rstrip("/") + "/api/printers/terminal"
         u = urlparse(self.url)
@@ -388,41 +445,75 @@ class Terminal:
         }
         return fetch(self.url + "?" + urlencode(args), self.token, body, fmt == "file")
 
-    def page(self, title, sub, rows):
+    def page(self, title, sub, rows, grid=False, primary=None):
         self.seq = (self.seq + 1) % 999999998 + 1
         self.actions = [action for _, action in rows]
-        fields = ["PAGE", str(self.seq), ascii_text(title)[:32], ascii_text(sub)[:49]]
-        for caption, action in rows:
-            fields.append(("" if action else "~") + ascii_text(caption)[:37])
-        self.port.write(("\t".join(fields + [""] * (9 - len(fields))) + "\n").encode())
+        fields = [
+            "GRID" if grid else "PAGE",
+            str(self.seq),
+            ascii_text(title)[:46],
+            ascii_text(sub)[:64],
+        ]
+        for i, (caption, action) in enumerate(rows):
+            prefix = ("!" if i == primary else "") if action else "~"
+            fields.append(prefix + ascii_text(caption)[:62] if caption else "")
+        self.port.write(
+            (
+                "\t".join(fields + [""] * ((11 if grid else 9) - len(fields))) + "\n"
+            ).encode("latin1")
+        )
+        self.menu_refresh = None
 
     def home(self):
-        self.page("3D-Druck", "Verbinde mit Druckerliste ...", [])
-        self.printers = self.api()["printers"]
+        self.printers = self.cache.get(
+            ("index",), lambda: self.api(fmt="index")["printers"], 60
+        ).result()
         self.printer_page(0)
+        for printer in self.printers:
+            self.history(printer)
 
-    def printer_page(self, n):
-        printers = self.printers
+    def history(self, printer):
+        return self.cache.get(
+            ("history", printer["id"]), lambda: self.api(printer["id"]), 90
+        )
+
+    def tiles(self, title, sub, items, n, select, back):
+        size = 6 if len(items) <= 6 else 5
         rows = [
-            (p["name"], lambda p=p: self.choose_printer(p)) for p in printers[n : n + 3]
+            (item["name"], lambda item=item: select(item))
+            for item in items[n : n + size]
         ]
-        if len(printers) > 3:
+        target = n + size if n + size < len(items) else 0
+        if len(items) > 6:
+            rows += [("", None)] * (5 - len(rows))
             rows.append(
                 (
-                    "Weitere Drucker  >"
-                    if n + 3 < len(printers)
-                    else "<  Erste Drucker",
-                    lambda: self.printer_page(n + 3 if n + 3 < len(printers) else 0),
+                    "Weitere >" if target else "Erste Seite",
+                    lambda: self.tiles(title, sub, items, target, select, back),
                 )
             )
-        rows.append(("Alle als geleert melden", lambda: self.confirm_empty(None)))
-        self.page("3D-Druck", "Drucker waehlen", rows)
+        rows += [("", None)] * (6 - len(rows))
+        self.page(title, sub, rows + [back], grid=True)
+
+    def printer_page(self, n):
+        self.tiles(
+            "Drucker",
+            "Gerät antippen",
+            self.printers,
+            n,
+            self.choose_printer,
+            ("Alle als geleert melden", lambda: self.confirm_empty(None)),
+        )
 
     def choose_printer(self, p):
         self.printer = p
-        self.page(p["name"], "Lade Druckvorlagen ...", [])
-        data = self.api(p["id"])
-        self.templates = data["templates"]
+        history = self.history(p)
+        data = (
+            history.result()
+            if history.done() and not history.exception()
+            else {"recent": []}
+        )
+        self.templates = p.get("templates", data.get("templates", []))
         known = {t["id"]: t for t in self.templates}
         recent = {
             j: t
@@ -445,42 +536,50 @@ class Terminal:
             last = row[0] if row else None
         self.last = known.get(last)
         self.printer_menu()
+        if not history.done():
+            self.menu_refresh = (history, lambda: self.choose_printer(p))
+        if self.last:
+            self.file(p, self.last)
+
+    def file(self, printer, template):
+        return self.cache.get(
+            ("file", printer["id"], template["id"]),
+            lambda: self.api(printer["id"], "file", template["id"]),
+            90,
+        )
 
     def printer_menu(self):
         last = self.last
         rows = [
-            ("Letzte Vorlage erneut drucken", lambda: self.choose(last))
+            ("Letzte Vorlage wiederholen", lambda: self.choose(last))
             if last
-            else ("Noch keine letzte Vorlage", None),
-            ("Druckvorlage waehlen", lambda: self.template_page(0)),
+            else ("Keine vorherige Vorlage", None),
+            ("Vorlage auswählen", lambda: self.template_page(0)),
             ("Als geleert melden", lambda: self.confirm_empty(self.printer)),
             ("Zur Druckerliste", lambda: self.printer_page(0)),
         ]
         self.page(
-            self.printer["name"], last["name"] if last else self.printer["model"], rows
+            self.printer["name"],
+            last["name"] if last else self.printer["model"],
+            rows,
+            primary=0 if last else 1,
         )
 
     def template_page(self, n):
-        rows = [
-            (t["name"], lambda t=t: self.choose(t)) for t in self.templates[n : n + 3]
-        ]
-        if len(self.templates) > 3:
-            rows.append(
-                (
-                    "Weitere Vorlagen  >"
-                    if n + 3 < len(self.templates)
-                    else "<  Erste Vorlagen",
-                    lambda: self.template_page(
-                        n + 3 if n + 3 < len(self.templates) else 0
-                    ),
-                )
-            )
-        rows.append(("Zurueck", self.printer_menu))
-        self.page("Druckvorlagen", self.printer["name"], rows)
+        self.tiles(
+            "Druckvorlagen",
+            self.printer["name"],
+            self.templates,
+            n,
+            self.choose,
+            ("Zurück", self.printer_menu),
+        )
+        if self.templates:
+            self.file(self.printer, self.templates[n])
 
     def confirm_empty(self, p):
         def send():
-            self.page("Leermeldung", "Wird gesendet ...", [])
+            self.page("Leermeldung", "Wird gesendet …", [])
             self.api(body={"action": "emptied", "printer": p["id"] if p else "all"})
             self.page(
                 "In Telegram gemeldet",
@@ -496,12 +595,13 @@ class Terminal:
 
     def choose(self, t):
         p = self.printer
-        self.page(t["name"], "Pruefe Drucker und Material ...", [])
-        raw = self.api(p["id"], "file", t["id"])
+        self.page(t["name"], "Material und Drucker prüfen", [])
+        download = self.file(p, t)
+        status = self.api(p["id"], "status")
+        raw = download.result()
         with tempfile.TemporaryDirectory(dir=SUPPORT) as directory:
             file = Path(directory) / "vorlage.gcode.3mf"
             file.write_bytes(raw)
-            status = self.api(p["id"], "status")
             if not status["idle"]:
                 raise Refusal("Drucker ist nicht im Leerlauf")
             try:
@@ -511,8 +611,12 @@ class Terminal:
                     t["name"],
                     str(exc),
                     [
-                        ("In Bambu Studio oeffnen", lambda: self.studio(t, raw)),
-                        ("Zurueck", self.printer_menu),
+                        (
+                            ("In Bambu Studio öffnen", lambda: self.studio(t, raw))
+                            if sys.platform == "darwin"
+                            else ("Profil in Bambu Studio prüfen", None)
+                        ),
+                        ("Zurück", self.printer_menu),
                     ],
                 )
                 return
@@ -544,9 +648,9 @@ class Terminal:
             "Bambu Studio am Mac",
             self.printer["name"],
             [
-                ("Dort Drucker und Platte waehlen", None),
+                ("Dort Drucker und Platte wählen", None),
                 ("Platte " + str(t["plate"]), None),
-                ("Zurueck", self.printer_menu),
+                ("Zurück", self.printer_menu),
             ],
         )
 
@@ -561,7 +665,7 @@ class Terminal:
                 "Auftrag am Drucker kontrollieren",
                 [
                     ("Ergebnis am Drucker geprueft", lambda: self.resolve(p)),
-                    ("Zurueck", self.printer_menu),
+                    ("Zurück", self.printer_menu),
                 ],
             )
             return
@@ -570,7 +674,10 @@ class Terminal:
         with tempfile.TemporaryDirectory(dir=SUPPORT) as directory:
             d = Path(directory)
             file = d / "vorlage.gcode.3mf"
-            conf = open_catalog_file(raw, file)
+            current = self.api(p["id"], "file", t["id"])
+            if hashlib.sha256(current).digest() != hashlib.sha256(raw).digest():
+                raise Refusal("Vorlage geändert. Bitte neu auswählen.")
+            conf = open_catalog_file(current, file)
             fresh = self.api(p["id"], "status")
             if not fresh["idle"]:
                 raise Refusal("Drucker ist nicht im Leerlauf")
@@ -609,7 +716,7 @@ class Terminal:
         self.page(
             "An Bambu uebermittelt",
             p["name"],
-            [(t["name"], None), ("Zurueck", self.printer_menu)],
+            [(t["name"], None), ("Zurück", self.printer_menu)],
         )
 
     def resolve(self, p):
@@ -624,6 +731,12 @@ class Terminal:
         self.home()
         heartbeat = time.monotonic()
         while True:
+            if self.menu_refresh:
+                future, refresh = self.menu_refresh
+                if future.done():
+                    self.menu_refresh = None
+                    if not future.exception():
+                        refresh()
             if time.monotonic() - heartbeat > 5:
                 self.port.write(b"ALIVE\n")
                 heartbeat = time.monotonic()
@@ -666,8 +779,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, default=SUPPORT / "terminal.json")
     parser.add_argument("--probe", metavar="DRUCKER_ID")
+    parser.add_argument("--refresh-login", action="store_true")
     args = parser.parse_args()
     cfg = json.loads(args.config.read_text())
+    if args.refresh_login:
+        refresh_login(cfg)
+        return
     if args.probe:
         with tempfile.TemporaryDirectory(dir=SUPPORT) as directory:
             sdk_call(cfg, {"id": args.probe, "name": ""}, Path(directory), "probe")

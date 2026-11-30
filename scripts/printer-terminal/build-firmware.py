@@ -7,7 +7,10 @@ import hashlib
 import os
 import re
 import subprocess
+import runpy
+import ipaddress
 
+os.umask(0o077)
 ROOT = Path(__file__).resolve().parent
 CUBE = Path(os.environ.get("KONGLO_SDK", str(ROOT / ".deps/STM32CubeH7"))).resolve()
 BIN = Path(
@@ -31,6 +34,8 @@ modules = {
     "DMA",
     "DMA2D",
     "EXTI",
+    "ETH",
+    "RNG",
     "FLASH",
     "GPIO",
     "I2C",
@@ -51,6 +56,13 @@ config = re.sub(
     config,
     flags=re.M,
 )
+# Locally administered MAC derived from the unique MCU ID.
+for n in range(1, 6):
+    config = re.sub(
+        rf"(#define ETH_MAC_ADDR{n}\s+)\([^)]*\)",
+        rf"\g<1>(((const uint8_t *)UID_BASE)[{n - 1}] ^ ((const uint8_t *)UID_BASE)[{n + 5}])",
+        config,
+    )
 write_changed(CONFIG / "stm32h7xx_hal_conf.h", config)
 bsp_config = (
     CUBE / "Drivers/BSP/STM32H735G-DK/stm32h735g_discovery_conf_template.h"
@@ -82,6 +94,33 @@ includes = [
     CUBE / "Utilities/lcd",
     CUBE / "Utilities/Fonts",
 ]
+firmware = ROOT / "firmware"
+deps = BUILD / "network"
+runpy.run_path(str(ROOT / "network-deps.py"))["prepare"](deps)
+lwip, tls = deps / "lwip/src", deps / "mbedtls"
+includes += [
+    firmware,
+    deps,
+    deps / "phy",
+    lwip / "include",
+    tls / "include",
+    tls / "library",
+]
+key = bytes.fromhex(Path(os.environ["TERMINAL_PSK_FILE"]).read_text().strip())
+if len(key) != 32:
+    raise ValueError("Pairing key must be 32 bytes")
+address = str(ipaddress.IPv4Address(os.environ["TERMINAL_SERVER_IP"]))
+write_changed(
+    CONFIG / "pairing.h",
+    '#define TERMINAL_SERVER_IP "'
+    + address
+    + '"\n'
+    + "static const unsigned char pairing_key[32] = {"
+    + ",".join(map(str, key))
+    + "};\n",
+)
+(CONFIG / "pairing.h").chmod(0o600)
+runpy.run_path(str(ROOT / "font-atlas.py"))["generate"](CONFIG / "font_atlas.h")
 flags = [
     "-mcpu=cortex-m7",
     "-mthumb",
@@ -125,6 +164,31 @@ sources += [
     CUBE
     / "Drivers/CMSIS/Device/ST/STM32H7xx/Source/Templates/gcc/startup_stm32h735xx.s",
 ]
+
+
+flags += ['-DMBEDTLS_CONFIG_FILE="terminal_tls.h"']
+# The Cube example enables D-cache. This firmware uses uncached DMA buffers.
+driver = (deps / "ethernetif.c").read_text()
+driver = driver.replace(
+    "SCB_CleanDCache_by_Addr(",
+    "if (SCB->CCR & SCB_CCR_DC_Msk) SCB_CleanDCache_by_Addr(",
+)
+driver = driver.replace(
+    "SCB_InvalidateDCache_by_Addr(",
+    "if (SCB->CCR & SCB_CCR_DC_Msk) SCB_InvalidateDCache_by_Addr(",
+)
+write_changed(CONFIG / "terminal_ethernet.c", driver)
+sources += [
+    firmware / "lan.c",
+    firmware / "ui.c",
+    CONFIG / "terminal_ethernet.c",
+    deps / "phy/lan8742.c",
+    lwip / "netif/ethernet.c",
+]
+sources += sorted((lwip / "core").glob("*.c")) + sorted(
+    (lwip / "core/ipv4").glob("*.c")
+)
+sources += sorted((tls / "library").glob("*.c"))
 
 
 def compile_one(src):

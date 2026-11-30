@@ -35,7 +35,11 @@ export function runCameraProcess(command, args, input, { signal, diagnosticFd = 
 
 async function cloudSession(camera, signal) {
   const { printerId } = camera;
-  const stored = camera.credentials ?? JSON.parse(await fs.readFile(camera.tokenStorePath, 'utf8'));
+  const stored = camera.localSdkLoginPath
+    ? JSON.parse(await fs.readFile(camera.localSdkLoginPath, 'utf8'))
+    : camera.credentials ?? JSON.parse(await fs.readFile(camera.tokenStorePath, 'utf8'));
+  if (camera.localSdkLoginPath && camera.credentials && stored.token !== camera.credentials.token)
+    throw new Error('Local SDK login needs renewal');
   if (!stored.token || !Number.isFinite(stored.expiresAt) || stored.expiresAt <= Date.now()) throw new Error('Bambu login expired; refresh app status');
   const api = async endpoint => {
     const response = await fetch(`https://api.bambulab.com${endpoint}`, { headers: {

@@ -43,7 +43,9 @@ int main(int argc, char **argv) {
     if (!cfg.is_object()) return 2;
     const auto device=cfg.at("device").get<std::string>(), session=cfg.at("directory").get<std::string>();
     const std::string version="02.08.02.61";
-    void *lib=dlopen("/sdk/libbambu_networking.so",RTLD_LOCAL|RTLD_NOW);
+    const char *sdk = std::getenv("KONGLO_SDK_DIRECTORY");
+    const std::string plugin = std::string(sdk ? sdk : "/sdk") + "/libbambu_networking.so";
+    void *lib=dlopen(plugin.c_str(),RTLD_LOCAL|RTLD_NOW);
     if (!lib) return 10;
     if(api<std::string(*)()>(lib,"bambu_network_get_version")()!=BAMBU_NETWORK_AGENT_VERSION) return 10;
     using Str=std::string;
@@ -53,7 +55,7 @@ int main(int argc, char **argv) {
     api<int(*)(void*,Str)>(lib,"bambu_network_set_config_dir")(agent,session);
     api<int(*)(void*)>(lib,"bambu_network_init_log")(agent);
     api<int(*)(void*,BBL::OnHttpErrorFn)>(lib,"bambu_network_set_on_http_error_fn")(agent,[](unsigned code,Str){diag("http",code);});
-    api<int(*)(void*,Str,Str)>(lib,"bambu_network_set_cert_file")(agent,"/etc/ssl/certs","ca-certificates.crt");
+    api<int(*)(void*,Str,Str)>(lib,"bambu_network_set_cert_file")(agent,sdk ? sdk : "/etc/ssl/certs",sdk ? "slicer_base64.cer" : "ca-certificates.crt");
     api<int(*)(void*,std::map<Str,Str>)>(lib,"bambu_network_set_extra_http_header")(agent,
       {{"X-BBL-Client-Name","BambuStudio"},{"X-BBL-Client-Type","slicer"},{"X-BBL-Client-Version",version},{"X-BBL-OS-Type","linux"},{"X-BBL-Language","en-US"}});
     api<int(*)(void*,Str)>(lib,"bambu_network_set_country_code")(agent,"DE");

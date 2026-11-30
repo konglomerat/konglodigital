@@ -2,6 +2,8 @@
 #include "stm32h735g_discovery_lcd.h"
 #include "stm32h735g_discovery_ts.h"
 #include "stm32_lcd.h"
+#include "lan.h"
+#include "ui.h"
 
 
 #include <stdbool.h>
@@ -26,10 +28,11 @@ static bool discard_line;
 volatile uint32_t app_stage, fault_registers[3];
 static uint32_t screen, last_seen;
 static int32_t touch_init_result;
-static bool enabled[5], released, held;
+static bool enabled[7], released, held;
 static int touch_row = -1;
 static uint32_t touch_since;
 static void reply(const char *text) {
+  if (lan_connected()) {lan_write(text); return;}
   HAL_UART_Transmit(&hcom_uart[COM1], (const uint8_t *)text, strlen(text), 200);
 }
 
@@ -100,45 +103,39 @@ static void memory_init(void) {
 }
 
 
-static void label(int x, int y, const char *v, sFONT *font, uint32_t fg, uint32_t bg) {
-  UTIL_LCD_SetFont(font); UTIL_LCD_SetTextColor(fg); UTIL_LCD_SetBackColor(bg);
-  UTIL_LCD_DisplayStringAt(x,y,(uint8_t *)v,LEFT_MODE);
-}
 static void waiting(void) {
-  screen=0; released=false;
-  UTIL_LCD_Clear(PAPER);
-  label(18,20,"KONGLO / 3D-DRUCK", &Font20, INK,PAPER);
-  label(18,110,"Warte auf Druckterminal ...", &Font20, INK,PAPER);
-  label(18,205,"Verbindung ueber ST-LINK / USB", &Font16, ACCENT,PAPER);
+  screen=0; released=false;held=false;
+  ui_wait(lan_status());
+}
+void display_transport_changed(void) {
+  line_length=0;discard_line=false;rx_tail=rx_head;
+  waiting();
+  if(!lan_connected())reply("TERMINAL/1 READY 480 272\n");
+  else {const uint8_t notice[]="LAN_ACTIVE\n"; HAL_UART_Transmit(&hcom_uart[COM1],notice,sizeof(notice)-1,200);}
 }
 static void process_line(void) {
   if (!strcmp(line,"PING")) {reply("TERMINAL/1 READY 480 272\n"); return;}
-  if (!strcmp(line,"ALIVE")) {last_seen=HAL_GetTick();return;}
+  if (!strcmp(line,"ALIVE")) {last_seen=HAL_GetTick();reply(screen?"ALIVE_OK\n":"TERMINAL/1 READY 480 272\n");return;}
   if (!strcmp(line,"STATUS")) {
-    char out[64]; snprintf(out,sizeof(out),"TERMINAL SCREEN %lu TS %ld\n",(unsigned long)screen,(long)touch_init_result); reply(out);return;
+    char out[100]; snprintf(out,sizeof(out),"TERMINAL SCREEN %lu TS %ld %s\n",(unsigned long)screen,(long)touch_init_result,lan_status()); reply(out);return;
   }
-  char *fields[9], *next=line;
-  for (int i=0;i<9;i++) {
+  bool grid=!strncmp(line,"GRID\t",5);
+  int count=grid?7:5;
+  char *fields[11],*next=line;
+  for(int i=0;i<count+4;i++){
     fields[i]=next;
     char *tab=strchr(next,'\t');
-    if (i<8) {if (!tab) return; *tab=0; next=tab+1;}
-    else if(tab) return;
+    if(i<count+3){if(!tab)return;*tab=0;next=tab+1;}
+    else if(tab)return;
   }
-  if (strcmp(fields[0],"PAGE") || !*fields[1] || strlen(fields[1])>9 || strspn(fields[1],"0123456789")!=strlen(fields[1])) return;
+  if ((!grid && strcmp(fields[0],"PAGE")) || !*fields[1] || strlen(fields[1])>9 ||
+      strspn(fields[1],"0123456789")!=strlen(fields[1]))return;
   uint32_t seq=strtoul(fields[1],NULL,10);
-  if (!seq || strlen(fields[2])>32 || strlen(fields[3])>49) return;
-  for(int i=4;i<9;i++) if(strlen(fields[i])>39)return;
-  screen=seq;last_seen=HAL_GetTick(); released=false;
-  UTIL_LCD_Clear(PAPER); label(10,4,fields[2],&Font20,INK,PAPER);
-  label(10,31,fields[3],&Font12,ACCENT,PAPER);
-  for(int i=0;i<5;i++) {
-    const char *v=fields[4+i]; enabled[i]=v[0]!=0 && v[0]!='~';
-    if(!*v)continue;
-    int y=49+44*i;
-    const uint32_t bg=enabled[i]?BUTTON:PAPER;
-    UTIL_LCD_FillRect(7,y,466,41,bg);
-    label(15,y+12,enabled[i]?v:v+1,&Font16,INK,bg);
-  }
+  if(!seq)return;
+  screen=seq;last_seen=HAL_GetTick();released=false;
+  memset(enabled,0,sizeof(enabled));
+  for(int i=0;i<count;i++)enabled[i]=fields[i+4][0] && fields[i+4][0]!='~';
+  ui_page(grid,fields[2],fields[3],fields+4,count,lan_connected());
   char ack[40];snprintf(ack,sizeof(ack),"PAGE_OK %lu\n",(unsigned long)seq);reply(ack);
 }
 static void poll_touch(uint32_t now) {
@@ -147,8 +144,8 @@ static void poll_touch(uint32_t now) {
   poll=now;TS_State_t ts={0};
   if(BSP_TS_GetState(0,&ts)!=BSP_ERROR_NONE){released=false;return;}
   if (!ts.TouchDetected){released=true;held=false;return;}
-  int row=(int)(ts.TouchY-49U)/44;
-  if(ts.TouchDetected!=1 || ts.TouchY<49 || ts.TouchY>=269 || ts.TouchX<7 || ts.TouchX>473 || row<0 || row>4 || !enabled[row]){released=false;return;}
+  int row=ui_row(ts.TouchX,ts.TouchY);
+  if(ts.TouchDetected!=1 || row<0 || !enabled[row]){released=false;return;}
   if(!held){held=true;touch_since=now;touch_row=row;}
   if(touch_row!=row) released=false;
   if(released && now-touch_since>=50){
@@ -176,6 +173,19 @@ void HardFault_Handler(void) {
 void _init(void) {}
 void _fini(void) {}
 
+void display_receive(uint8_t c) {
+      if (c == '\r') return;
+      if (c == '\n') {
+        if (!discard_line && line_length) { line[line_length] = 0; process_line(); }
+        else if (discard_line) reply("ERR overflow\n");
+        line_length = 0; discard_line = false;
+      } else if (!discard_line) {
+        if ((c != '\t' && (c < 32 || (c >= 127 && c < 160))) || line_length >= LINE_SIZE - 1) {
+          discard_line = true; line_length = 0;
+        } else line[line_length++] = (char)c;
+      }
+}
+
 int main(void) {
   memory_init(); HAL_Init(); app_stage = 1;
   clock_init(); app_stage = 2;
@@ -188,6 +198,7 @@ int main(void) {
   UTIL_LCD_SetFuncDriver(&LCD_Driver); UTIL_LCD_SetLayer(0);
   TS_Init_t touch_init = {.Width = 480, .Height = 272, .Orientation = TS_SWAP_XY, .Accuracy = 2};
   touch_init_result = BSP_TS_Init(0, &touch_init);
+  lan_init();
   waiting();
   HAL_NVIC_SetPriority(USART3_IRQn, 5, 0); HAL_NVIC_EnableIRQ(USART3_IRQn);
   HAL_UART_Receive_IT(&hcom_uart[COM1], &rx_byte, 1);
@@ -196,19 +207,13 @@ int main(void) {
     if (rx_error) { rx_error = false; discard_line = true; line_length = 0; }
     while (rx_tail != rx_head) {
       uint8_t c = ring[rx_tail]; rx_tail = (rx_tail + 1U) % RING_SIZE;
-      if (c == '\r') continue;
-      if (c == '\n') {
-        if (!discard_line && line_length) { line[line_length] = 0; process_line(); }
-        else if (discard_line) reply("ERR overflow\n");
-        line_length = 0; discard_line = false;
-      } else if (!discard_line) {
-        if ((c != '\t' && (c < 32 || c > 126)) || line_length >= LINE_SIZE - 1) {
-          discard_line = true; line_length = 0;
-        } else line[line_length++] = (char)c;
-      }
+      if (!lan_connected()) display_receive(c);
+
     }
     uint32_t now = HAL_GetTick();
+    lan_poll(now);
+    now=HAL_GetTick();
     poll_touch(now);
-    if(screen && now-last_seen>45000) waiting();
+    if(screen && now-last_seen>150000) waiting();
   }
 }

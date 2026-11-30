@@ -1,0 +1,7 @@
+[Unit]
+Description=Online-Drucküberwachung aufrufen
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=1min
+[Install]
+WantedBy=timers.target

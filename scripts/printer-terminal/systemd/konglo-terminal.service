@@ -1,0 +1,24 @@
+[Unit]
+Description=Konglomerat Druckterminal
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=konglo-terminal
+Group=konglo-terminal
+Environment=KONGLO_TERMINAL_HOME=/var/lib/konglo-terminal
+Environment=HOME=/var/lib/konglo-terminal
+WorkingDirectory=/var/lib/konglo-terminal
+ExecStart=/usr/bin/python3 -u /opt/konglo-terminal/hosted.py
+Restart=always
+RestartSec=2
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/konglo-terminal
+BindReadOnlyPaths=/srv/konglo-printer/data/native-session:/var/lib/konglo-terminal/session
+
+[Install]
+WantedBy=multi-user.target
