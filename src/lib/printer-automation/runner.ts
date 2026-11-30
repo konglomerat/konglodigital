@@ -79,14 +79,18 @@ export async function runAutomationTick() {
         if (fresh && printer?.status === "printing" && expectedJob) {
           await updateRun("printing", "Drucker bestätigt den gestarteten Auftrag.");
           await save({ phase: "printing", last_message: "Folgedruck läuft. Weitere Starts warten auf dessen Abschluss." });
-        } else if (automation.phase === "printing" && fresh && printer?.status === "idle") {
+        } else if (fresh && expectedJob && (printer?.status === "paused" || ["PAUSE", "PAUSED"].includes(printer?.rawStatus ?? ""))) {
+          await save({ phase: "printing", last_message: "Der aktuelle Druck ist pausiert. Die Serie wartet auf diesen Auftrag." });
+        } else if (automation.phase === "printing" && fresh && printer?.status === "idle" && automation.last_run_id
+          && (printer.finishedJobName === "" || printer.finishedJobName?.includes(automation.last_run_id))) {
           await updateRun("completed", "Druck beendet; vor dem nächsten Druck muss das Bett erneut frei sein.");
           await save({ phase: "watching",
             clearance_notice_revision: automation.mode === "armed" && automation.remaining_runs > 0 ? automation.revision : null,
             mode: automation.remaining_runs > 0 ? automation.mode : "off",
             idle_since: null, clear_since: null, last_verdict: null, last_image_hash: null,
             last_observed_at: null, last_message: automation.remaining_runs > 0 ? "Druck beendet. Warte auf 15 Minuten Leerlauf und ein freies Bett." : "Alle freigegebenen Drucke sind abgeschlossen." });
-        } else if ((fresh && printer && ["error", "paused"].includes(printer.status))
+        } else if ((automation.phase === "printing" && fresh && printer?.status === "idle")
+          || (fresh && printer && ["error", "paused"].includes(printer.status))
           || (fresh && printer?.status === "printing" && !expectedJob)
           || (automation.phase === "awaiting_start" && now - Date.parse(automation.dispatched_at ?? "") > 180_000)) {
           await updateRun("unknown", "Auftrag konnte nicht eindeutig bestätigt werden. Vor erneutem Aktivieren am Drucker prüfen.");

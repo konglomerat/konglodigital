@@ -13,6 +13,7 @@ import { TooltipProvider } from "../../components/ui/tooltip";
 import JobPreview from "./JobPreview";
 import LastPhoto from "./LastPhoto";
 import { useCameraSnapshots, type CaptureState } from "./useCameraSnapshots";
+import PrintControls from "./PrintControls";
 import PrinterHistory from "./PrinterHistory";
 
 import { DEFAULT_MATERIAL, MATERIAL_TYPES, selectMaterial, type MaterialRequirement } from "@/lib/printer-automation/material";
@@ -104,7 +105,7 @@ function PrinterCard({ printer, automation, overview, refresh, now, snapshot, ca
     } catch (error) { setMessage(error instanceof Error ? error.message : "Serie konnte nicht geändert werden."); }
     finally { await refresh(); setBusy(false); }
   };
-  return <section aria-label={printer.name} className="knglmrt-border min-w-0 rounded-lg bg-card p-3 sm:p-4">
+  return <section id={`drucker-${printer.name}`} aria-label={printer.name} className="knglmrt-border min-w-0 rounded-lg bg-card p-3 sm:p-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h2 className="text-xl font-bold">{printer.name}</h2><p className="text-sm text-muted-foreground">{printer.model}</p></div>
       <span className={`rounded-full px-3 py-1 text-sm font-bold ${activity.stale ? statusStyles.unknown : statusStyles[printer.status]}`}>
@@ -130,6 +131,7 @@ function PrinterCard({ printer, automation, overview, refresh, now, snapshot, ca
               <p className="mt-2 text-sm">{activity.fromLoop ? "Dieser Auftrag stammt aus der Dauerschleife." : "Keine bestätigte Zuordnung zur Dauerschleife."}</p>
             </>}
             {printer.statusDetail && <p className={`mt-2 text-sm ${printer.status === "error" ? "text-destructive" : "text-muted-foreground"}`}>{printer.statusDetail}</p>}
+            <PrintControls printer={printer} enabled={overview.liveEnabled && !!capability?.canControl && !activity.stale} refresh={refresh} />
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <Button size="small" loading={checking} disabled={busy} onClick={recheck}>
                 {pendingError ? "Fehler behoben · quittieren und prüfen" : "Drucker erneut prüfen"}
@@ -243,6 +245,12 @@ export default function AutomationClient() {
   const captures = Object.values(cameras.results);
   const received = captures.filter(result => result.status === "done").length;
   const failed = captures.filter(result => result.status === "failed").length;
+  const printersLoaded = Boolean(overview?.printers.length);
+  useEffect(() => {
+    if (!printersLoaded || !window.location.hash.startsWith("#drucker-")) return;
+    try { document.getElementById(decodeURIComponent(window.location.hash.slice(1)))?.scrollIntoView(); }
+    catch { /* malformed external link */ }
+  }, [printersLoaded]);
   const pending = useRef<Promise<void> | null>(null);
   const refresh = useCallback((): Promise<void> => {
     if (pending.current) return pending.current;

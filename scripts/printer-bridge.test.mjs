@@ -154,3 +154,20 @@ test('cloud request credentials are scoped to one capture, gated and never retur
     assert.equal((await (await fetch(`${base}/v1/health`, { headers: { Authorization: `Bearer ${secret}` } })).text()).includes(credentials.token), false);
   } finally { await new Promise(resolve => server.close(resolve)); await fs.rm(directory, { recursive: true, force: true }); }
 });
+
+test('control routes send only allowed job-scoped commands to the configured control adapter', async t => {
+  const calls = [];
+  const server = createBridgeServer({ liveEnabled: true, token: 't'.repeat(32), stateDirectory: '/unused',
+    printers: [{ id: 'p1', controlCommand: ['/control'], startCommand: ['/start'] }] }, {
+    adapter: async (cmd, input) => { calls.push([cmd, input]); return { state: 'accepted' }; },
+  });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const invoke = (action, jobKey = 'task:123') => fetch(`http://127.0.0.1:${server.address().port}/v1/printers/p1/control`, {
+    method: 'POST', headers: { authorization: 'Bearer ' + 't'.repeat(32) }, body: JSON.stringify({ action, jobKey }),
+  });
+  assert.equal((await invoke('start')).status, 400);
+  assert.equal((await invoke('stop', '')).status, 400);
+  for (const action of ['pause', 'resume', 'stop']) assert.deepEqual(await (await invoke(action)).json(), { state: 'accepted' });
+  assert.deepEqual(calls.map(([cmd, r]) => [cmd, r.printerId, r.action, r.jobKey]), ['pause', 'resume', 'stop'].map(a => [['/control'], 'p1', a, 'task:123']));
+});

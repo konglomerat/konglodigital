@@ -83,7 +83,7 @@ export type AutomationRun = {
   created_at: string;
 };
 
-export type BridgePrinter = { id: string; camera: boolean; canStart: boolean };
+export type BridgePrinter = { id: string; camera: boolean; canStart: boolean; canControl?: boolean };
 export type TemplateChoice = { id: string; name: string; model: string; plate: number; image: string; loopSupported: boolean };
 export type AutomationOverview = {
   monitor: Awaited<ReturnType<typeof import("./print-monitor").monitorSummary>> | null;

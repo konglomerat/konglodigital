@@ -483,3 +483,9 @@ Bei der Registrierung mit `setWebhook` wird `allowed_updates` auf `["callback_qu
 Der `secret_token` ist der hexadezimale HMAC-SHA256 von `konglodigital/printer-clearance/webhook-v1` mit dem Bot-Token als Schlüssel. Bei einem Bot-Tokenwechsel den Webhook mit dem neu berechneten Wert registrieren.
 
 Eine Bestätigung aus dem eingerichteten Gruppenthema fordert beim Worker ein frisches Kamerabild für den abgeschlossenen Seriendruck an. Das Prüfergebnis ist beim Kamerabild auf Konglodigital sichtbar. Der automatische Folgestart durchläuft anschließend die regulären Leerlauf-, Bild- und Materialprüfungen.
+
+### Laufenden Druck bedienen
+
+Auf der Druckerkarte können Admins den aktuellen Druck pausieren, fortsetzen oder nach Bestätigung abbrechen. Warnungen im Telegram-Thema öffnen die Karte auf KongloDigital. Die Schaltflächen für die Serie steuern weiterhin die Freigabe künftiger Starts.
+
+In der privaten Bridge-Konfiguration aktiviert `"controlCommand": ["/usr/bin/python3", "/app/scripts/printer-bridge/start.py", "--control"]` den mitgelieferten Linux-Adapter pro Drucker. Web-App und Bridge müssen für Echtbetrieb freigeschaltet sein. Vor dem Senden gleicht der Bambu-Sender die aktuelle Auftragskennung und den Zustand ab. Bei ausbleibender Bestätigung zeigt die Web-App den unklaren Ausgang an.

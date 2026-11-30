@@ -17,7 +17,7 @@ const statePath = () => path.join(directory(), "status.json");
 type Check = { nativeFindings?: string[]; job: string; progress: number; incident: boolean; checkedAt: string; result: string };
 type ObservedPrint = { taskId?: string; localKey?: string; name?: string; active?: boolean };
 type State = { completionJobs?: Record<string, ObservedPrint>; nativeCheckedAt?: number; startedAt: number; printers: Record<string, Check>; active: number; completedAt?: string };
-type Alert = { jpeg?: string; caption: string };
+type Alert = { printerName?: string; jpeg?: string; caption: string };
 
 async function writeJson(file: string, data: unknown) {
   const temp = file + "." + randomUUID();
@@ -47,8 +47,9 @@ export async function telegramConfig(): Promise<TelegramConfig | null> {
   return { token: config.token, chatId: String(config.chatId), threadId: config.threadId };
 }
 
-export function printerTelegramKeyboard(callback?: string) {
+export function printerTelegramKeyboard(callback?: string, printerName?: string) {
   const link = { text: "Konglodigital", url: "https://digital.konglomerat.org/printers/automation" };
+  if (printerName) return { inline_keyboard: [[{ text: "Druck auf KongloDigital steuern", url: link.url + "#drucker-" + encodeURIComponent(printerName) }]] };
   return { inline_keyboard: [callback ? [{ text: "Drucker geleert", callback_data: callback }, link] : [link]] };
 }
 
@@ -186,7 +187,7 @@ async function deliverAlerts() {
     const data = new FormData();
     data.set("chat_id", config.chatId);
     data.set("message_thread_id", String(config.threadId));
-    data.set("reply_markup", JSON.stringify(printerTelegramKeyboard()));
+    data.set("reply_markup", JSON.stringify(printerTelegramKeyboard(undefined, alert.printerName)));
     if (alert.jpeg) {
       data.set("caption", alert.caption);
       data.set("photo", new Blob([new Uint8Array(Buffer.from(alert.jpeg, "base64"))], { type: "image/jpeg" }), "druckkamera.jpg");
@@ -249,7 +250,7 @@ async function checkNativePrinter(p: BambuPrinter, state: State, now: number) {
     const caption = `Bambu-Druckerwarnung · ${p.name}\n${p.jobName || "Druckauftrag"} · ${p.progress} % · ${time}\n${newFindings.join(" · ")}`;
     const frame = await capturePrinterImage(p.id).catch(() => null);
     await writeJson(path.join(directory(), `alarm-${now}-${randomUUID()}.json`), {
-      caption: caption.slice(0, 1000), jpeg: frame?.jpeg.toString("base64"),
+      printerName: p.name, caption: caption.slice(0, 1000), jpeg: frame?.jpeg.toString("base64"),
     } satisfies Alert);
   }
   const retained = !active || telemetry?.reported ? findings : [...new Set([...previous, ...findings])];
@@ -311,7 +312,7 @@ async function tick() {
               const time = new Date(frame.capturedAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin" });
               const caption = `Möglicher Fehldruck · ${p.name}\n${p.jobName || "Druckauftrag"} · ${p.progress} % · ${time}\n${verdict.reason}`;
               await writeJson(path.join(directory(), `alarm-${Date.now()}-${randomUUID()}.json`), {
-                jpeg: frame.jpeg.toString("base64"), caption: caption.slice(0, 1000),
+                jpeg: frame.jpeg.toString("base64"), printerName: p.name, caption: caption.slice(0, 1000),
               } satisfies Alert);
               entry.incident = true;
             }

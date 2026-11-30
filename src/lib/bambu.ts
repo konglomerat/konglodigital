@@ -19,6 +19,7 @@ export interface BambuPrinter {
   progress: number;
   jobName?: string;
   jobId?: string;
+  controlJobKey?: string;
   finishedJobId?: string;
   finishedJobName?: string;
   jobImageUrl?: string;

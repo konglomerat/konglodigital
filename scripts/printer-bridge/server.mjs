@@ -52,6 +52,8 @@ export function createBridgeServer(config, { capture = camera => camera.type ===
   if (!path.isAbsolute(config.stateDirectory ?? '')) throw new Error('Use an absolute persistent stateDirectory');
   const printers = new Map(config.printers.map(p => [p.id, p]));
   const busy = new Set();
+  const controls = new Set();
+  const canControl = p => config.liveEnabled === true && Array.isArray(p.controlCommand) && p.controlCommand.length > 0;
   const canStart = p => config.liveEnabled === true && Array.isArray(p.startCommand) && p.startCommand.length > 0;
   const hasCamera = p => ['bambu-jpeg', 'bambu-cloud'].includes(p.camera?.type);
   return http.createServer(async (req, res) => {
@@ -61,12 +63,25 @@ export function createBridgeServer(config, { capture = camera => camera.type ===
     try {
       const url = new URL(req.url, 'http://localhost');
       if (req.method === 'GET' && url.pathname === '/v1/health') {
-        return json(res, 200, { version: 1, printers: [...printers.values()].map(p => ({ id: p.id, camera: hasCamera(p), canStart: canStart(p) })) });
+        return json(res, 200, { version: 1, printers: [...printers.values()].map(p => ({ id: p.id, camera: hasCamera(p), canStart: canStart(p), ...(canControl(p) ? { canControl: true } : {}) })) });
       }
-      const match = /^\/v1\/printers\/([^/]+)\/(snapshot|start)$/.exec(url.pathname);
+      const match = /^\/v1\/printers\/([^/]+)\/(snapshot|start|control)$/.exec(url.pathname);
       const id = match && decodeURIComponent(match[1]);
       const printer = printers.get(id);
       if (!printer) return json(res, 404, { error: 'Printer not configured' });
+      if (match[2] === 'control') {
+        if (req.method !== 'POST') return json(res, 405, { error: 'POST required' });
+        if (!canControl(printer)) return json(res, 503, { error: 'Control unavailable' });
+        const { jobKey, action } = await readBody(req, 2048);
+        if (!['pause', 'resume', 'stop'].includes(action) || typeof jobKey !== 'string' || jobKey.length > 512
+          || !/^(?:task:[1-9]\d{0,23}|local:[1-9]\d*:[^\r\n]+)$/.test(jobKey)) return json(res, 400, { error: 'Invalid control' });
+        if (controls.has(id)) return json(res, 409, { error: 'Control already pending' });
+        controls.add(id);
+        try {
+          const receipt = await adapter(printer.controlCommand, { printerId: id, jobKey, action, deadlineMs: Date.now() + 45_000 });
+          return json(res, 200, { state: ['accepted', 'rejected'].includes(receipt.state) ? receipt.state : 'unknown' });
+        } finally { controls.delete(id); }
+      }
       if (['GET', 'POST'].includes(req.method) && match[2] === 'snapshot') {
         const nonce = url.searchParams.get('nonce');
         if (!UUID.test(nonce ?? '') || !hasCamera(printer)) return json(res, 400, { error: 'Unsupported camera or invalid nonce' });

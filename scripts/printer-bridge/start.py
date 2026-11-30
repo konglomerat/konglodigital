@@ -60,6 +60,22 @@ if __name__ == "__main__":
             target = next(p for p in config["printers"] if p["id"] == sys.argv[2])
             sdk_call(native_config(path, target), {"id": target["id"], "name": target["model"]},
                      Path(scratch), "probe")
+        elif sys.argv[1:] == ["--control"]:
+            req = json.load(sys.stdin)
+            try:
+                target = next(p for p in config["printers"] if p["id"] == req["printerId"])
+                if (not config.get("liveEnabled") or req["action"] not in ("pause", "resume", "stop")
+                        or not 0 < req["deadlineMs"] - time() * 1000 <= 46000):
+                    raise Refusal("Bedienauftrag abgelaufen")
+                sdk_call(native_config(path, target), {"id": target["id"], "name": target["model"]},
+                         Path(scratch), "control", {"jobKey": req["jobKey"], "action": req["action"],
+                         "deadlineMs": req["deadlineMs"], "multiTool": "H2" in target["model"].upper()})
+                state = "accepted"
+            except Refusal:
+                state = "rejected"
+            except Exception:
+                state = "unknown"
+            print(json.dumps({"state": state}))
         elif len(sys.argv) == 1:
             request = json.load(sys.stdin)
             try:

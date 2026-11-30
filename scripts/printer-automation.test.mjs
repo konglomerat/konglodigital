@@ -819,7 +819,7 @@ test('camera monitor checks only live prints and retries the matching Telegram p
     assert.ok(url.endsWith('/sendPhoto'));
     assert.equal(options.body.get('chat_id'), '-1001234');
     assert.equal(options.body.get('message_thread_id'), '42');
-    assert.equal(JSON.parse(options.body.get('reply_markup')).inline_keyboard[0][0].url, 'https://digital.konglomerat.org/printers/automation');
+    assert.equal(JSON.parse(options.body.get('reply_markup')).inline_keyboard[0][0].url, 'https://digital.konglomerat.org/printers/automation#drucker-Werkstattdrucker');
     assert.equal(await options.body.get('photo').text(), jpeg.toString());
     assert.match(options.body.get('caption'), /Werkstattdrucker/);
     if (++attempts === 1) return { ok: false };
@@ -956,10 +956,11 @@ test('a completed series run notifies the Telegram topic once while waiting for 
       return q;
     },
   };
+  let reported = {};
   const runner = compile('src/lib/printer-automation/runner.ts', {
       './local-state': { savePhotoBedCheck: async () => true },
     'node:crypto': { randomUUID, createHash }, '@/lib/bambu-cloud': { fetchPrintersFromCloud: async () => [
-      { ...printer, name: 'P2S rechts', nativeDetection: { findings: ['Fremdkörper auf der Druckplatte'] }, statusObservedAt: iso(Date.now()) }] },
+      { ...printer, name: 'P2S rechts', finishedJobName: 'konglo-' + a.last_run_id, nativeDetection: { findings: ['Fremdkörper auf der Druckplatte'] }, statusObservedAt: iso(Date.now()), ...reported }] },
     '@/lib/access/access': accessChecks, '@/lib/access/server': { loadAccessOf: async () => accessForRoles(['admin']) },
     '@/lib/supabase/admin': { createSupabaseAdminClient: () => db }, './decision': decisions, './types': types,
     './material': materials, './templates': templates, './vision': { inspectPrinterBed: async () => empty, printerBedVisionModel: () => 'test' }, './bridge': { capturePrinterImage: async () => ({ jpeg: Buffer.from('new'), capturedAt: iso(Date.now()), hash: 'new' }), getBridgeHealth: async () => ({}) }, './print-monitor': telegram,
@@ -987,6 +988,11 @@ test('a completed series run notifies the Telegram topic once while waiting for 
   Object.assign(a, { phase: 'printing', last_run_id: 'run-d' }); await tick(); a.revision++; await tick();
   Object.assign(a, { phase: 'printing', remaining_runs: 0 }); await tick(); assert.equal(a.mode, 'off');
   assert.equal(messages.length, 4);
+  Object.assign(a, { phase: 'printing', mode: 'armed', remaining_runs: 2, last_run_id: 'run-e' });
+  reported = { status: 'paused', rawStatus: 'PAUSE', jobName: 'konglo-run-e' };
+  await tick(); assert.equal(a.phase, 'printing'); assert.equal(a.mode, 'armed'); assert.equal(a.remaining_runs, 2);
+  reported = { status: 'idle', rawStatus: 'IDLE', finishedJobName: undefined };
+  await tick(); assert.equal(a.phase, 'blocked'); assert.equal(messages.length, 4);
 });
 
 test('Telegram accepts clearance only from its authenticated bot button inside the workshop topic', async () => {

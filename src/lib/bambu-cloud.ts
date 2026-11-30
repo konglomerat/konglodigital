@@ -212,6 +212,14 @@ function hardwareIssue(report?: PushStatus): string | undefined {
   }
 }
 
+function liveControlJobKey(report?: PushStatus) {
+  if (!["RUNNING", "PRINTING", "PREPARE", "PREPARING", "PAUSE", "PAUSED"].includes(report?.gcode_state?.toUpperCase() ?? "")) return;
+  const task = [report?.subtask_id, report?.task_id].map(id => String(id ?? "")).find(id => /^[1-9]\d{0,23}$/.test(id));
+  if (task) return `task:${task}`;
+  if (/^[1-9]\d*$/.test(String(report?.gcode_start_time ?? "")) && report?.gcode_file)
+    return `local:${report.gcode_start_time}:${report.gcode_file}`;
+}
+
 function pendingPrintError(report?: PushStatus): BambuPrinter["pendingPrintError"] {
   const code = Number(report?.print_error);
   const taskId = String(report?.subtask_id ?? "");
@@ -1394,6 +1402,7 @@ export const fetchPrintersFromCloud = async ({ includeJobImages = false } = {}):
         .map(value => String(value ?? "")).find(value => /^[1-9]\d*$/.test(value)) : undefined,
       jobName: hasActiveJob && jobName ? jobName : undefined,
       jobImageUrl: includeJobImages && hasActiveJob ? await currentTaskPreview(device.id, pushStatus, printStatus) : undefined,
+      controlJobKey: liveControlJobKey(freshPushStatus),
       pendingPrintError: pendingPrintError(freshPushStatus),
       statusDetail: getPrinterStatusDetail(status, pushStatus),
       rawStatus:

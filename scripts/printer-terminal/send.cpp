@@ -5,6 +5,7 @@
 using Json=nlohmann::json;
 #include "bambu_networking.hpp"
 #include "live-material.hpp"
+#include "live-control.hpp"
 #include <atomic>
 #include <chrono>
 #include <deque>
@@ -36,7 +37,8 @@ static long long nowMs() {
 static void diag(const char *key,int v) { dprintf(STDERR_FILENO,"TERMINAL %s %d\n",key,v); }
 int main(int argc, char **argv) {
     alarm(145);
-    if (argc != 2 || (strcmp(argv[1],"probe") && strcmp(argv[1],"print"))) return 2;
+    if (argc != 2 || (strcmp(argv[1],"probe") && strcmp(argv[1],"print") && strcmp(argv[1],"control"))) return 2;
+    const bool control = !strcmp(argv[1],"control");
     const bool probe = !strcmp(argv[1],"probe");
     std::string input;
     if (!std::getline(std::cin,input)) return 2;
@@ -72,11 +74,28 @@ int main(int argc, char **argv) {
     std::atomic<bool> materialOK{!checkMaterial};
     Json liveReport = Json::object();
     std::mutex reportLock;
+    const Str sequence = std::to_string(nowMs());
+    std::atomic<bool> accepted{false}, rejected{false};
     BBL::OnMessageFn message=[&](Str id, Str report) {
         if (id!=device) return;
         auto root=Json::parse(report,nullptr,false);
         if (!root.is_object() || !root.contains("print") || !root["print"].is_object()) return;
         const auto &p=root["print"];
+        if (control) {
+            if (controlField(p,"sequence_id") == sequence && controlField(p,"command") == cfg.at("action")) {
+                const auto result = controlField(p, "result");
+                accepted = result == "success" || result == "SUCCESS" || result == "succeed";
+                rejected = result == "fail" || result == "FAIL" || result == "FAILED";
+            }
+            if (controlField(p,"command") != "push_status") return;
+            // Bind state and identity to the same full report.
+            if (p.contains("gcode_state") && !controlJobKey(p).empty()) {
+                std::lock_guard<std::mutex> lock(reportLock);
+                liveReport = p;
+                seen = nowMs();
+            }
+            return;
+        }
         if (checkMaterial) {
             if (p.value("command", std::string{}) != "push_status") return;
             std::lock_guard<std::mutex> lock(reportLock);
@@ -117,6 +136,27 @@ int main(int argc, char **argv) {
             std::chrono::system_clock::now().time_since_epoch()).count();
         return latestStart && wall >= latestStart;
     };
+    if (control) {
+        const Str target = cfg.at("jobKey"), action = cfg.at("action");
+        {
+            std::lock_guard<std::mutex> lock(reportLock);
+            if (!connected || expired() || nowMs()-seen>5000 || !canControlJob(liveReport,target,action,cfg.at("multiTool").get<bool>())) std::_Exit(16);
+        }
+        Json command = {{"print", {{"command",action},{"param",""},{"sequence_id",sequence}}}};
+        const auto sentAt = nowMs();
+        if (refresh(agent,device,command.dump(),1,0) != 0) std::_Exit(20);
+        for (int i=0; i<480 && !accepted && !rejected; ++i) {
+            if (i%80 == 0) poll();
+            pump();
+            std::lock_guard<std::mutex> lock(reportLock);
+            if (seen <= sentAt || controlJobKey(liveReport) != target) continue;
+            const auto state = controlField(liveReport, "gcode_state");
+            if ((action == "pause" && (state == "PAUSE" || state == "PAUSED")) ||
+                (action == "resume" && (state == "RUNNING" || state == "PRINTING")) ||
+                (action == "stop" && (state == "FAILED" || state == "IDLE"))) std::_Exit(0);
+        }
+        std::_Exit(rejected ? 16 : accepted ? 0 : 20);
+    }
     if (expired() || !idle || nowMs()-seen>15000) std::_Exit(13);
     BBL::PrintParams params{};
     params.dev_id=device; params.dev_name=cfg.at("printerName").get<std::string>();
