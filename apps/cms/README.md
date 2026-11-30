@@ -29,14 +29,13 @@ CMS-Verzeichnis `../konglo/.db-backups/shared-cms-20261122/` erhalten.
 ## Getrenntes Deployment
 
 - Website: Build-Kontext und Anwendungspfad bleiben das Repository-Hauptverzeichnis.
-- CMS: Build-Kontext/Anwendungspfad `apps/cms`, `npm ci`, `npm run build`,
-  `npm run start -- --hostname 0.0.0.0 --port 3000`.
-- Dokploy Drop: im Verzeichnis `apps/cms` mit
-  `python3 scripts/package-deployment.py /sicherer/pfad/konglo-cms.zip` paketieren.
-  Das Archiv enthält ausschließlich die CMS-Anwendung, nicht die Website.
-- Das produktive Medien-Volume und die CMS-Umgebungsvariablen beibehalten.
-  Ein Code-Merge führt keine Datenmigration und kein Deployment aus.
-- Schemaänderungen nur als geprüfte Migrationen anwenden; `db.push` bleibt aus.
+- Dokploy baut das CMS bei einem Push auf `main` mit Änderungen unter `apps/cms/**`.
+  Der GitHub-Push-Webhook ist im Repository `konglomerat/konglodigital` eingerichtet.
+  Nixpacks verwendet `apps/cms` als Build-Kontext.
+- Beim Containerstart führt `npm run payload -- migrate` die ausstehenden Migrationen
+  aus `src/migrations` aus. Erst nach erfolgreichem Abschluss startet Next.js auf Port 3000.
+  Schemaänderungen zusammen mit ihrer geprüften Migration einchecken. `db.push` bleibt aus.
+- Die produktiven CMS-Umgebungsvariablen und das Medien-Volume sind in Dokploy konfiguriert.
 
 `npm test` führt ausschließlich isolierte Tests ohne Datenbankzugriff aus.
 Historische Import- und Integrationstestskripte sind keine normalen Tests; ihre
@@ -113,10 +112,9 @@ angewendet und die vollständige Migrationshistorie im Ziel geprüft.
 Das anschließende Deployment wurde live geprüft: `/` führt nach `/admin`,
 Anmeldeseite und veröffentlichte Seiten/API liefern HTTP 200, `/api/users`
 liefert ohne Anmeldung 403 und die wiederhergestellte PNG-Datei ist erreichbar.
-Weitere Schemaänderungen vor dem Deployment als Migration prüfen und ausführen;
-`db.push` bleibt in Produktion deaktiviert.
+Weitere Schemaänderungen als Migration prüfen und mit dem CMS-Code einchecken.
 
-Für ein weiteres Drop-Deployment erzeugt
+Für einen manuellen ZIP-Upload erzeugt
 `python3 scripts/package-deployment.py /sicherer/pfad/konglo-cms.zip` ein Archiv
 inklusive vorhandener Medien, ohne `.env`, Backups oder Build-Ausgaben. Das
 Archiv enthält den Quellcode als TAR und entpackt ihn vor `npm ci`, weil die
@@ -161,8 +159,7 @@ Datenbanksicherung liegen geschützt in `.db-backups/20261029-sso-*` beziehungsw
    der öffentliche Anon-Key wird für Kong auch an den Autorisierungslink angehängt.
    Ein Supabase-Service-Role-Key wird im CMS nicht benötigt. Außer bei localhost ist
    HTTPS vorgeschrieben. Den bestehenden `PAYLOAD_SECRET` sicher konfigurieren.
-4. Die Payload-Migrationen mit `pnpm payload migrate` im vorgesehenen Deployment
-   ausführen. Die Migration `20261003_120000_supabase_sso` ergänzt eine eindeutige,
+4. Beim Containerstart führt Payload die ausstehenden Migrationen aus. Die Migration `20261003_120000_supabase_sso` ergänzt eine eindeutige,
    optionale Supabase-ID an den CMS-Benutzern; bestehende Datensätze bleiben erhalten.
    Auf Website/Supabase-Seite muss das aktuelle Rollenmodell mit `role_assignments`
    angewendet und eine globale Rolle `backend` oder `admin` zugewiesen sein. Die

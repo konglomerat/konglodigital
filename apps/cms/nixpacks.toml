@@ -7,4 +7,4 @@ NODE_OPTIONS = "--max-old-space-size=1536"
 cmds = ["npm run build"]
 
 [start]
-cmd = "npm run start -- --hostname 0.0.0.0 --port 3000"
+cmd = "NODE_ENV=production npm run payload -- migrate && exec npm run start -- --hostname 0.0.0.0 --port 3000"
