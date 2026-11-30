@@ -72,7 +72,8 @@ export default function LastPhoto({ printerId, name, refreshedAt, canCapture, no
     <div className="flex flex-wrap items-center justify-between gap-1 bg-muted px-3 py-1.5">
       <div className="flex items-center gap-1">
         <h3 className="font-bold">Druckbettkamera</h3>
-        <InfoTip label="Hinweise zur Druckbettkamera">Vor der Aufnahme wird die Druckerbeleuchtung eingeschaltet. Der OpenAI-Bildcheck bewertet das Druckbett auf dem Foto. Nach 60 Sekunden gilt die Aufnahme als veraltet.
+        <InfoTip label="Hinweise zur Druckbettkamera">Beim Öffnen wird ein neues Bild geholt, wenn das letzte älter als fünf Minuten ist oder fehlt. Vor der Aufnahme geht die Druckerbeleuchtung an. Eine Bettprüfung gilt 60 Sekunden.
+          {photo && <> Letzte Aufnahme am <time dateTime={photo.capturedAt}>{new Date(photo.capturedAt).toLocaleString("de-DE")}</time>.</>}
           {photo?.check && <> {photo.check.verdict.reason} Geprüft am {new Date(photo.check.checkedAt).toLocaleString("de-DE")} mit {photo.check.model}.</>}
         </InfoTip>
       </div>
@@ -89,7 +90,7 @@ export default function LastPhoto({ printerId, name, refreshedAt, canCapture, no
     </p>}
     <div className="flex flex-wrap items-center gap-2 px-3 py-2" aria-live="polite">
       <span className={`rounded-full px-2 py-1 text-xs font-bold ${resultStyles[state]}`}>
-        {photo && !status.fresh ? "Foto veraltet" : state === "uncertain" ? "Bettstatus unklar" : resultLabels[state]}
+        {photo?.check && !status.fresh ? "Bettprüfung veraltet" : state === "uncertain" ? "Bettstatus unklar" : resultLabels[state]}
       </span>
       <div className="flex flex-wrap gap-1 sm:ml-auto">
         {!photo?.check && <Button size="chip" kind="quiet" onClick={() => photo && void checkPhoto(photo)} disabled={!photo || checking || Boolean(photo.check)}>

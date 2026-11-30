@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Button from "@/components/knglmrt/Button";
 import PageTitle from "../../components/PageTitle";
 import type { Automation, AutomationOverview, TemplateChoice } from "@/lib/printer-automation/types";
-import { currentPrint, displayJobName, loopPhase, printerStatusLabels } from "@/lib/printer-automation/presentation";
+import { currentPrint, displayJobName, loopPhase, printerStatusLabels, printerStatusStyles } from "@/lib/printer-automation/presentation";
 import { automationApi as api } from "./api";
 import { normalizePrinterModel } from "@/lib/printer-automation/decision";
 import { usesNativeDetection } from "@/lib/printer-automation/native-detection";
@@ -19,7 +19,6 @@ import { DEFAULT_MATERIAL, MATERIAL_TYPES, selectMaterial, type MaterialRequirem
 
 const field = "mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-foreground";
 const timestamp = (value: string | null) => value ? new Date(value).toLocaleString("de-DE") : "Noch keine Prüfung";
-const statusStyles = { idle: "bg-success-soft text-success", printing: "bg-primary/10 text-primary", paused: "bg-warning-soft text-warning", offline: "bg-muted text-muted-foreground", error: "bg-destructive-soft text-destructive", unknown: "bg-muted text-muted-foreground" };
 const runLabels = { dispatching: "Start reserviert", accepted: "Start übermittelt", printing: "Druck läuft", completed: "Abgeschlossen", rejected: "Abgelehnt", unknown: "Ergebnis unklar" };
 
 function PrinterCard({ printer, automation, overview, refresh, now, snapshot, camerasBusy, capture }: {
@@ -119,7 +118,7 @@ function PrinterCard({ printer, automation, overview, refresh, now, snapshot, ca
   return <section id={`drucker-${printer.name}`} aria-label={printer.name} className="knglmrt-border min-w-0 rounded-lg bg-card p-3 sm:p-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h2 className="text-xl font-bold">{printer.name}</h2></div>
-      <span className={`rounded-full px-3 py-1 text-sm font-bold ${activity.stale ? statusStyles.unknown : statusStyles[printer.status]}`}>
+      <span className={`rounded-full px-3 py-1 text-sm font-bold ${printerStatusStyles[activity.stale && printer.status !== "offline" ? "unknown" : printer.status]}`}>
         {activity.stale ? "Zuletzt: " : ""}{printerStatusLabels[printer.status]}
       </span>
     </div>
@@ -242,6 +241,8 @@ export default function AutomationClient() {
   const [refreshing, setRefreshing] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const cameras = useCameraSnapshots();
+  const { capture } = cameras;
+  const opened = useRef(false);
   const cameraIds = overview?.printers.filter(printer =>
     overview.bridge.connected && overview.bridge.printers.some(p => p.id === printer.id && p.camera),
   ).map(printer => printer.id) ?? [];
@@ -259,12 +260,21 @@ export default function AutomationClient() {
     if (pending.current) return pending.current;
     setRefreshing(true);
     pending.current = (async () => {
-      try { setOverview(await api<AutomationOverview>("")); setNow(Date.now()); setError(""); }
+      try {
+        const data = await api<AutomationOverview>("");
+        setOverview(data); setNow(Date.now()); setError("");
+        if (!opened.current && data.bridge.connected && data.printerStatus.available) {
+          opened.current = true;
+          const online = new Set(data.printers.filter(p => p.status !== "offline").map(p => p.id));
+          const ids = data.bridge.printers.filter(p => p.camera && online.has(p.id)).map(p => p.id);
+          void capture(ids, "refresh-on-open");
+        }
+      }
       catch (e) { setError(e instanceof Error ? e.message : "Laden fehlgeschlagen."); }
       finally { pending.current = null; setRefreshing(false); }
     })();
     return pending.current;
-  }, []);
+  }, [capture]);
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;

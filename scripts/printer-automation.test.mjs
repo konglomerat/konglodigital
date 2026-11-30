@@ -383,6 +383,41 @@ test('a manual snapshot returns a fresh saved photo without starting the bed che
   assert.equal((await post('&mode=snapshot')).status, 503);
 });
 
+test('opening the dashboard reuses photos up to five minutes old and coalesces new snapshots', async () => {
+  let stored;
+  let captures = 0;
+  let fail = false;
+  const route = compile('src/app/api/admin/printer-automation/camera/route.ts', {
+    'next/server': { NextResponse }, 'node:crypto': { createHash },
+    '@/lib/printer-automation/auth': auth,
+    '@/lib/bambu-cloud': { fetchPrinterMetadataCached: async () => [printer] },
+    '@/lib/printer-automation/bridge': { capturePrinterImage: async (id, source) => {
+      assert.equal(source, 'manual-snapshot'); captures++;
+      if (fail) throw Error('unreachable');
+      stored = { capturedAt: iso(now) };
+      return { ...stored, jpeg: Buffer.from('new frame') };
+    } },
+    '@/lib/printer-automation/photo-check': { checkSavedPrinterPhoto: () => assert.fail('Unexpected bed check') },
+    '@/lib/printer-automation/local-state': { readPrinterPhotoView: async () => stored },
+  }, { Date: class extends Date { static now() { return now; } } });
+  const open = () => route.POST({ ...request('POST'), nextUrl: new URL('https://app.test/?printerId=p1&mode=refresh-on-open') });
+  stored = { capturedAt: iso(now - 300_000) };
+  assert.equal((await open()).data.photo, stored);
+  assert.equal(captures, 0);
+  stored = { capturedAt: iso(now - 300_001) };
+  const views = await Promise.all([open(), open()]);
+  assert.equal(captures, 1);
+  assert.ok(views.every(result => result.data.photo.capturedAt === iso(now)));
+  await open();
+  assert.equal(captures, 1);
+  stored = null;
+  fail = true;
+  assert.equal((await open()).status, 503);
+  fail = false;
+  assert.equal((await open()).data.photo.capturedAt, iso(now));
+  assert.equal(captures, 3);
+});
+
 test('draft uploads reject a changed history selection, wrong printer model and unsliced project files', async () => {
   let selection = { job: { id: '123' } };
   let saved = 0;

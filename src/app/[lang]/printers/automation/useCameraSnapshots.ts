@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { PrinterPhotoView } from "@/lib/printer-automation/types";
 import { automationApi } from "./api";
 
@@ -14,7 +14,7 @@ export function useCameraSnapshots() {
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
 
-  async function capture(ids: string[]) {
+  const capture = useCallback(async (ids: string[], mode: "snapshot" | "refresh-on-open" = "snapshot") => {
     if (running.current || !ids.length) return;
     running.current = true;
     setBusy(true);
@@ -28,7 +28,7 @@ export function useCameraSnapshots() {
         update(id, { status: "loading" });
         try {
           const { photo } = await automationApi<{ photo: PrinterPhotoView }>(
-            `/camera?mode=snapshot&printerId=${encodeURIComponent(id)}`, { method: "POST" },
+            `/camera?mode=${mode}&printerId=${encodeURIComponent(id)}`, { method: "POST" },
           );
           update(id, { status: "done", capturedAt: photo.capturedAt });
         } catch (error) {
@@ -43,7 +43,7 @@ export function useCameraSnapshots() {
       running.current = false;
       setBusy(false);
     }
-  }
+  }, []);
 
   return { capture, results, busy };
 }

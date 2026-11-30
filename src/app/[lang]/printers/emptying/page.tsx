@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import type { PrinterStatus } from "@/lib/bambu";
+import { printerStatusStyles } from "@/lib/printer-automation/presentation";
 import Button from "@/components/knglmrt/Button";
 import PageTitle from "../../components/PageTitle";
 
@@ -10,19 +12,11 @@ type Printer = {
   name: string;
   model: string;
   serial: string;
-  status: string;
+  status: PrinterStatus;
   progress: number;
   jobName?: string;
   updatedAt: string;
   needsEmptying: boolean;
-};
-
-const statusStyles: Record<string, string> = {
-  idle: "bg-success-soft text-success ring-success-border",
-  printing: "bg-primary-soft text-primary ring-primary-border",
-  paused: "bg-warning-soft text-warning ring-warning-border",
-  offline: "bg-accent text-muted-foreground ring-ring",
-  error: "bg-destructive-soft text-destructive ring-destructive-border",
 };
 
 const statusLabels: Record<string, string> = {
@@ -176,8 +170,7 @@ export default function PrinterEmptyingPage() {
               </div>
               <span
                 className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${
-                  statusStyles[printer.status] ??
-                  "bg-accent text-muted-foreground ring-ring"
+                  printerStatusStyles[printer.status] ?? printerStatusStyles.unknown
                 }`}
               >
                 {statusLabels[printer.status] ?? printer.status}

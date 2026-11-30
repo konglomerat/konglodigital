@@ -1,5 +1,14 @@
 import type { Automation, AutomationOverview } from "./types";
 
+export const printerStatusStyles = {
+  printing: "bg-green-700 text-white dark:bg-green-800 dark:text-green-50",
+  idle: "bg-blue-100 text-blue-900 dark:bg-blue-950 dark:text-blue-200",
+  paused: "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
+  error: "bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-200",
+  offline: "bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200",
+  unknown: "bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-200",
+};
+
 export const printerStatusLabels = {
   idle: "Bereit", printing: "Druckt", paused: "Pausiert", offline: "Offline", error: "Fehler", unknown: "Unbekannt",
 };

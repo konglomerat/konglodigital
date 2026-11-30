@@ -2,7 +2,8 @@
 /* eslint-disable @next/next/no-img-element */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type PrinterStatus } from "@/lib/bambu";
+import type { PrinterStatus } from "@/lib/bambu";
+import { printerStatusLabels, printerStatusStyles } from "@/lib/printer-automation/presentation";
 import Button from "@/components/knglmrt/Button";
 import PageTitle from "../components/PageTitle";
 import {
@@ -14,33 +15,6 @@ import {
 } from "@/lib/cart";
 import Choice from "@/components/knglmrt/Choice";
 import Field from "@/components/knglmrt/Field";
-
-const statusStyles: Record<PrinterStatus, string> = {
-  idle: "bg-success-soft text-success",
-  printing: "bg-primary-soft text-primary",
-  paused: "bg-warning-soft text-warning",
-  offline: "bg-warning-soft text-warning",
-  error: "bg-destructive-soft text-destructive",
-  unknown: "bg-warning-soft text-warning",
-};
-
-const statusLabels: Record<PrinterStatus, string> = {
-  idle: "Bereit",
-  printing: "Druckt",
-  paused: "Pausiert",
-  offline: "Offline",
-  error: "Fehler",
-  unknown: "Unbekannt",
-};
-
-const statusDotStyles: Record<PrinterStatus, string> = {
-  idle: "bg-success",
-  printing: "bg-primary animate-pulse",
-  paused: "bg-warning",
-  offline: "bg-warning",
-  error: "bg-destructive",
-  unknown: "bg-warning",
-};
 
 type JobStatusKind = "success" | "printing" | "failed" | "unknown";
 
@@ -71,14 +45,14 @@ const jobStatusLabels: Record<JobStatusKind, string> = {
 
 const jobStatusStyles: Record<JobStatusKind, string> = {
   success: "bg-success-soft text-success",
-  printing: "bg-primary-soft text-primary",
+  printing: printerStatusStyles.printing,
   failed: "bg-destructive-soft text-destructive",
   unknown: "bg-accent text-muted-foreground",
 };
 
 const jobStatusDotStyles: Record<JobStatusKind, string> = {
   success: "bg-success",
-  printing: "bg-primary animate-pulse",
+  printing: "bg-current",
   failed: "bg-destructive",
   unknown: "bg-muted-foreground",
 };
@@ -861,9 +835,9 @@ export default function Home() {
                           </div>
                         </div>
                         <StatusBadge
-                          label={statusLabels[printer.status]}
-                          className={statusStyles[printer.status]}
-                          dotClassName={statusDotStyles[printer.status]}
+                          label={printerStatusLabels[printer.status]}
+                          className={printerStatusStyles[printer.status]}
+                          dotClassName="bg-current"
                           detail={badgeDetail}
                         />
                       </div>
