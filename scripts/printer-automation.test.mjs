@@ -479,6 +479,7 @@ test('runner never dispatches in test mode or after stale status, revoked rights
       },
     };
     const runner = compile('src/lib/printer-automation/runner.ts', {
+      './print-monitor': {},
       'node:crypto': { randomUUID }, '@/lib/bambu-cloud': { fetchPrintersFromCloud: async () => [++fetches > 1 && scenario === 'material-changed' ? { ...live, materialInventory: undefined } : live] },
       '@/lib/access/access': accessChecks,
       '@/lib/access/server': { loadAccessOf: async () => accessForRoles(scenario === 'revoked' ? [] : ['admin']) },
@@ -766,4 +767,62 @@ test('P2S and H2D forward native warnings even when paused, with a text fallback
   status = 'printing'; report = { hms: [defect] }; await nextMinute();
   assert.equal(messages.length, 4); assert.equal(visionCalls, 0);
   assert.equal(decisions.isFreshIdle({ ...printer, nativeDetection: native.readNativeDetection(report) }, now), false);
+});
+
+test('a completed series run notifies the Telegram topic once while waiting for clearance', async () => {
+  const messages = [];
+  let outcome = 'ok';
+  const telegram = compile('src/lib/printer-automation/print-monitor.ts', {
+    './native-detection': native, 'node:fs/promises': {}, 'node:path': {}, 'node:crypto': { randomUUID },
+    'node:timers/promises': {}, '@/lib/bambu-cloud': {}, '@/lib/openai': {}, './bridge': {}, './decision': decisions, './vision': {},
+  }, { process: { env: { PRINTER_TELEGRAM_BOT_TOKEN: 'test', PRINTER_TELEGRAM_CHAT_ID: '-1001234', PRINTER_TELEGRAM_THREAD_ID: '42' } },
+    fetch: async (url, options) => {
+      assert.match(url, /sendMessage$/);
+      messages.push(JSON.parse(options.body));
+      if (outcome === 'timeout') throw Error('timeout');
+      return { ok: outcome === 'ok', json: async () => outcome === 'ok' ? { ok: true } : { ok: false, error_code: 429 } };
+    } });
+  const a = { printer_id: printer.id, mode: 'armed', phase: 'printing', last_run_id: 'run-a', remaining_runs: 3,
+    revision: 1, authorized_by: 'admin', series_paused: false };
+  const db = {
+    auth: { admin: { getUserById: async () => ({ data: { user: { id: 'admin' } } }) } },
+    rpc: async (_, { p_token }) => {
+      a.lease_token = p_token; a.lease_until = iso(Date.now() + 120_000);
+      return { data: { ...a } };
+    },
+    from: table => {
+      let patch; const conditions = [];
+      const q = { update(value) { patch = value; return this; }, select() { return this; }, maybeSingle() { return this; },
+        eq(key, value) { conditions.push(() => a[key] === value); return this; },
+        is(key, value) { return this.eq(key, value); },
+        neq(key, value) { conditions.push(() => a[key] !== value); return this; },
+        gt(key, value) { conditions.push(() => a[key] > value); return this; },
+        then(resolve) {
+          if (table !== 'printer_automations' || !conditions.every(test => test())) return resolve({ data: null });
+          if (patch) Object.assign(a, patch);
+          return resolve({ data: patch && 'clearance_notice_revision' in patch && !patch.phase ? { remaining_runs: a.remaining_runs } : [{ ...a }] });
+        } };
+      return q;
+    },
+  };
+  const runner = compile('src/lib/printer-automation/runner.ts', {
+    'node:crypto': { randomUUID }, '@/lib/bambu-cloud': { fetchPrintersFromCloud: async () => [
+      { ...printer, name: 'P2S rechts', nativeDetection: { findings: ['Fremdkörper auf der Druckplatte'] }, statusObservedAt: iso(Date.now()) }] },
+    '@/lib/access/access': accessChecks, '@/lib/access/server': { loadAccessOf: async () => accessForRoles(['admin']) },
+    '@/lib/supabase/admin': { createSupabaseAdminClient: () => db }, './decision': decisions, './types': types,
+    './material': materials, './templates': templates, './vision': {}, './bridge': { getBridgeHealth: async () => ({}) }, './print-monitor': telegram,
+  });
+  const tick = () => runner.runAutomationTick();
+  await tick(); assert.equal(a.phase, 'watching'); assert.equal(a.clearance_notice_revision, 1);
+  a.series_paused = true; await tick(); assert.equal(messages.length, 0);
+  a.series_paused = false; await tick(); await tick();
+  assert.deepEqual(messages, [{ chat_id: '-1001234', message_thread_id: 42, text: 'P2S rechts ist fertig. Bitte die Druckplatte abräumen. Noch 3 Drucke offen.' }]);
+  Object.assign(a, { phase: 'printing', remaining_runs: 1, last_run_id: 'run-b' }); await tick();
+  outcome = 'rejected'; await tick(); assert.equal(a.clearance_notice_revision, 1);
+  outcome = 'ok'; await tick(); await tick(); assert.equal(messages.length, 3); assert.match(messages[2].text, /Noch 1 Druck offen/);
+  Object.assign(a, { phase: 'printing', last_run_id: 'run-c' }); await tick();
+  outcome = 'timeout'; await tick(); await tick(); assert.equal(messages.length, 4);
+  Object.assign(a, { phase: 'printing', last_run_id: 'run-d' }); await tick(); a.revision++; await tick();
+  Object.assign(a, { phase: 'printing', remaining_runs: 0 }); await tick(); assert.equal(a.mode, 'off');
+  assert.equal(messages.length, 4);
 });

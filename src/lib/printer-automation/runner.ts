@@ -6,11 +6,35 @@ import { loadAccessOf } from "@/lib/access/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { capturePrinterImage, dispatchPrint, getBridgeHealth } from "./bridge";
 import { confirmClearBed, isFreshIdle, isFreshPrinterState, normalizePrinterModel, observeIdle } from "./decision";
+import { notifySeriesClearance } from "./print-monitor";
 import { inspectPrinterBed } from "./vision";
 import { AUTOMATION_BUCKET, MAX_IMAGE_AGE_MS, type Automation, type PrintTemplate } from "./types";
 
 import { DEFAULT_MATERIAL, parseMaterialRequirement, selectMaterial } from "./material";
 import { validatePrintMaterial } from "./templates";
+
+async function deliverClearanceNotice(db: ReturnType<typeof createSupabaseAdminClient>, automation: Automation, token: string, name: string) {
+  if (automation.clearance_notice_revision !== automation.revision || !automation.last_run_id
+    || automation.mode !== "armed" || automation.series_paused || automation.remaining_runs < 1) return;
+
+  // Commit the claim before sending. Telegram sendMessage has no idempotency key.
+  const { data, error } = await db.from("printer_automations").update({ clearance_notice_revision: null })
+    .eq("printer_id", automation.printer_id).eq("revision", automation.revision).eq("last_run_id", automation.last_run_id)
+    .eq("phase", "watching").eq("mode", "armed").eq("series_paused", false)
+    .eq("lease_token", token).gt("lease_until", new Date().toISOString())
+    .eq("clearance_notice_revision", automation.revision).select("remaining_runs").maybeSingle();
+  if (error) throw error;
+  if (!data) return;
+  const delivery = await notifySeriesClearance(name, data.remaining_runs);
+  if (delivery === "rejected") {
+    const { error: retryError } = await db.from("printer_automations").update({ clearance_notice_revision: automation.revision })
+      .eq("printer_id", automation.printer_id).eq("revision", automation.revision).eq("last_run_id", automation.last_run_id)
+      .eq("phase", "watching").eq("mode", "armed").is("clearance_notice_revision", null);
+    if (retryError) throw retryError;
+  } else if (delivery === "unknown") {
+    console.warn("Telegram clearance notice delivery unconfirmed", automation.last_run_id);
+  }
+}
 
 export async function runAutomationTick() {
   const db = createSupabaseAdminClient();
@@ -54,9 +78,11 @@ export async function runAutomationTick() {
         if (fresh && printer?.status === "printing" && expectedJob) {
           await updateRun("printing", "Drucker bestätigt den gestarteten Auftrag.");
           await save({ phase: "printing", last_message: "Folgedruck läuft. Weitere Starts warten auf dessen Abschluss." });
-        } else if (automation.phase === "printing" && isFreshIdle(printer, now)) {
+        } else if (automation.phase === "printing" && fresh && printer?.status === "idle") {
           await updateRun("completed", "Druck beendet; vor dem nächsten Druck muss das Bett erneut frei sein.");
-          await save({ phase: "watching", mode: automation.remaining_runs > 0 ? automation.mode : "off",
+          await save({ phase: "watching",
+            clearance_notice_revision: automation.mode === "armed" && automation.remaining_runs > 0 ? automation.revision : null,
+            mode: automation.remaining_runs > 0 ? automation.mode : "off",
             idle_since: null, clear_since: null, last_verdict: null, last_image_hash: null,
             last_observed_at: null, last_message: automation.remaining_runs > 0 ? "Druck beendet. Warte auf 15 Minuten Leerlauf und ein freies Bett." : "Alle freigegebenen Drucke sind abgeschlossen." });
         } else if ((fresh && printer && ["error", "paused"].includes(printer.status))
@@ -73,6 +99,11 @@ export async function runAutomationTick() {
       if (!owner.user || !can(await loadAccessOf(db, owner.user), "ressort.admin")) {
         await save({ mode: "off", idle_since: null, clear_since: null, last_message: "Die Admin-Freigabe ist nicht mehr gültig." });
         return { printerId, result: "authorization-revoked" };
+      }
+      if (printer?.status === "idle" && isFreshPrinterState(printer, now) && automation.last_verdict?.state !== "empty") {
+        await deliverClearanceNotice(db, automation, token, printer.name).catch(() => {
+          console.error("Could not process Telegram clearance notice", automation.last_run_id);
+        });
       }
       const idle = observeIdle(automation, printer, now);
       if (!idle.ready) {

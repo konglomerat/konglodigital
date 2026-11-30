@@ -46,17 +46,31 @@ async function telegramConfig(): Promise<TelegramConfig | null> {
   return { token: config.token, chatId: String(config.chatId), threadId: config.threadId };
 }
 
+async function sendTopicText(text: string): Promise<"sent" | "rejected" | "unknown"> {
+  const config = await telegramConfig().catch(() => null);
+  if (!config) return "rejected";
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${config.token}/sendMessage`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, redirect: "error",
+      body: JSON.stringify({ chat_id: config.chatId, message_thread_id: config.threadId, text }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const body = await response.json();
+    if (response.ok && body.ok === true) return "sent";
+    if (body.ok === false && Number.isInteger(body.error_code)) return "rejected";
+  } catch { /* The message may already have reached the group. */ }
+  return "unknown";
+}
+
+export function notifySeriesClearance(printerName: string, remaining: number) {
+  const count = remaining === 1 ? "1 Druck offen" : `${remaining} Drucke offen`;
+  return sendTopicText(`${printerName} ist fertig. Bitte die Druckplatte abräumen. Noch ${count}.`);
+}
+
 export async function notifyPrinterEmptied(printerName: string | null) {
-  const config = await telegramConfig();
-  if (!config) throw new Error("Telegram nicht eingerichtet");
   const text = printerName ? `Druckterminal · ${printerName} wurde als geleert gemeldet.`
     : "Druckterminal · Alle 3D-Drucker wurden als geleert gemeldet.";
-  const res = await fetch(`https://api.telegram.org/bot${config.token}/sendMessage`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, redirect: "error",
-    body: JSON.stringify({ chat_id: config.chatId, message_thread_id: config.threadId, text }),
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!res.ok || !(await res.json()).ok) throw new Error("Telegram hat die Meldung nicht bestätigt");
+  if (await sendTopicText(text) !== "sent") throw new Error("Telegram hat die Meldung nicht bestätigt");
 }
 
 async function pendingFiles() {

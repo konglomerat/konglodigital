@@ -1554,6 +1554,7 @@ create table if not exists public.printer_automation_templates (
 );
 create table if not exists public.printer_automations (
   series_paused boolean not null default false,
+  clearance_notice_revision bigint,
   printer_id text primary key,
   template_id uuid references public.printer_automation_templates(id),
   mode text not null default 'off' check (mode in ('off','observe','armed')),
