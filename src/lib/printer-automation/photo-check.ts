@@ -17,7 +17,7 @@ export async function checkSavedPrinterPhoto(printerId: string, expectedHash: st
     if (previous?.imageHash === photo.sha256 && previous.capturedAt === photo.capturedAt) return previous;
     if (!process.env.OPENAI_API_KEY) throw new AutomationError("Die OpenAI-Bildprüfung ist noch nicht eingerichtet.", 503);
     let verdict;
-    try { verdict = await inspectPrinterBed(Buffer.from(photo.jpeg, "base64")); }
+    try { verdict = await inspectPrinterBed(Buffer.from(photo.jpeg, "base64"), printerId); }
     catch { throw new AutomationError("OpenAI konnte das Foto nicht auswerten. Bitte erneut versuchen.", 503); }
     const check: PhotoBedCheck = { imageHash: photo.sha256, capturedAt: photo.capturedAt,
       checkedAt: new Date().toISOString(), model: printerBedVisionModel(), verdict };

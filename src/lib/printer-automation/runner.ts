@@ -110,7 +110,7 @@ export async function runAutomationTick() {
       const checkKey = `${automation.last_run_id}:${automation.revision}`;
       if (automation.clearance_check === `pending:${checkKey}` && printer?.status === "idle" && isFreshPrinterState(printer, now)) {
         const image = await capturePrinterImage(printerId);
-        const verdict = await inspectPrinterBed(image.jpeg);
+        const verdict = await inspectPrinterBed(image.jpeg, printerId);
         const saved = await save({ clearance_check: `checked:${checkKey}`, idle_since: idle.idleSince,
           last_observed_at: idle.idleSince ? printer.statusObservedAt! : null, clear_since: null,
           last_image_at: image.capturedAt, last_image_hash: image.hash, last_verdict: verdict,
@@ -139,7 +139,7 @@ export async function runAutomationTick() {
         return { printerId, result: "camera-unavailable" };
       }
       const image = await capturePrinterImage(printerId);
-      const verdict = await inspectPrinterBed(image.jpeg);
+      const verdict = await inspectPrinterBed(image.jpeg, printerId);
       const clear = confirmClearBed(automation, verdict, image, Date.now());
       const saved = await save({ idle_since: idle.idleSince, last_observed_at: printer!.statusObservedAt!,
         clear_since: clear.clearSince, last_image_hash: image.hash, last_image_at: image.capturedAt, last_verdict: verdict,

@@ -5,7 +5,7 @@ import sharp from "sharp";
 import type { PrinterHistoryJob } from "@/lib/bambu-cloud";
 import type { PhotoBedCheck, PrinterPhotoView } from "./types";
 
-// Preparatory choices and last photos only. The print worker never reads this store.
+// Per-printer snapshots, operator-confirmed logo references, and preparatory choices.
 // Deployments must mount this directory persistently and share it between app instances.
 const root = () => path.resolve(process.env.PRINTER_AUTOMATION_DATA_DIR || ".data/printer-automation");
 const key = (printerId: string) => createHash("sha256").update(printerId).digest("hex");
@@ -48,7 +48,18 @@ export async function saveLastPrinterPhoto(printerId: string, jpeg: Buffer, capt
 }
 
 // Earlier verdicts used a different interpretation of build plate markings.
-const bedCheckFile = (printerId: string) => location(printerId, "bed-check-v2");
+const bedCheckFile = (printerId: string) => location(printerId, "bed-check-v3");
+
+export async function readPlateLogoReference(printerId: string): Promise<Buffer | null> {
+  const file = path.join(root(), `${key(printerId)}-plate-logo.jpg`);
+  try {
+    if ((await fs.stat(file)).size > 512 * 1024) throw new Error("Plate logo reference too large");
+    return await fs.readFile(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
 export const readPhotoBedCheck = (printerId: string) => read<PhotoBedCheck>(bedCheckFile(printerId), 8192);
 export async function savePhotoBedCheck(printerId: string, check: PhotoBedCheck) {
   return locked(`photo:${printerId}`, async () => {

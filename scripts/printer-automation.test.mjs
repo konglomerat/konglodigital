@@ -589,14 +589,19 @@ test('photo checks deduplicate concurrent requests, persist results and reject r
 test('OpenAI vision sends the camera image and rejects incomplete or malformed decisions', async () => {
   let result = { status: 'completed', output_text: JSON.stringify(empty) }; let input;
   const vision = compile('src/lib/printer-automation/vision.ts', {
+    './local-state': { readPlateLogoReference: async id => id === 'right' ? Buffer.from('logo') : null },
     '@/lib/openai': { createOpenAIClient: () => ({ responses: { create: async value => { input = value; return result; } } }) },
   }, { process: { env: {} } });
-  assert.equal((await vision.inspectPrinterBed(Buffer.from('jpeg'))).state, 'empty');
+  assert.equal((await vision.inspectPrinterBed(Buffer.from('jpeg'), 'other')).state, 'empty');
   assert.equal(input.store, false);
   assert.equal(input.input[1].content[0].image_url, 'data:image/jpeg;base64,anBlZw==');
+  assert.equal(input.input[1].content.length, 1);
+  await vision.inspectPrinterBed(Buffer.from('fresh'), 'right');
+  assert.deepEqual(Array.from(input.input[1].content.filter(part => part.type === 'input_image'), part => part.image_url),
+    ['data:image/jpeg;base64,bG9nbw==', 'data:image/jpeg;base64,ZnJlc2g=']);
   for (const bad of [{ status: 'incomplete', output_text: JSON.stringify(empty) }, { status: 'completed', output_text: '{' },
     ...[{ confidence: 2 }, { fullBedVisible: 'true' }, { state: 'clear' }].map(patch => ({ status: 'completed', output_text: JSON.stringify({ ...empty, ...patch }) }))]) {
-    result = bad; await assert.rejects(vision.inspectPrinterBed(Buffer.from('jpeg')));
+    result = bad; await assert.rejects(vision.inspectPrinterBed(Buffer.from('jpeg'), 'other'));
   }
 });
 
