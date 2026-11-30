@@ -637,19 +637,22 @@ test('camera monitor checks only live prints and retries the matching Telegram p
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'print-monitor-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   let active = true, captures = 0, sent = 0, attempts = 0;
-  let verdict = 'failure';
+  let observation = 'spaghetti';
   const env = { PRINTER_AUTOMATION_DATA_DIR: directory,
     PRINTER_TELEGRAM_BOT_TOKEN: 'test', PRINTER_TELEGRAM_CHAT_ID: '-1001234', PRINTER_TELEGRAM_THREAD_ID: '42' };
   const jpeg = Buffer.from('demo camera frame');
   const monitor = compile('src/lib/printer-automation/print-monitor.ts', {
     'node:fs/promises': { default: fs }, 'node:path': { default: path }, 'node:crypto': { randomUUID },
     '@/lib/bambu-cloud': { fetchPrintersFromCloud: async () => [
-      { ...printer, status: active ? 'printing' : 'paused', statusObservedAt: new Date().toISOString(), name: 'P2S', progress: 44, jobId: '7' },
+      { ...printer, status: active ? 'printing' : 'paused', statusObservedAt: new Date().toISOString(), name: 'Werkstattdrucker', model: 'Bambu Lab A1 mini', progress: 44, jobId: '7' },
       { ...printer, id: 'idle', status: 'idle', statusObservedAt: new Date().toISOString() },
       { ...printer, id: 'stale', status: 'printing', statusObservedAt: new Date(0).toISOString() },
     ] },
-    '@/lib/openai': { createOpenAIClient: () => ({ responses: { create: async () => ({
-      status: 'completed', output_text: JSON.stringify({ state: verdict, reason: 'Bildbefund' }) }) } }) },
+    '@/lib/openai': { createOpenAIClient: () => ({ responses: { create: async request => {
+      assert.match(request.input[0].content, /Y-Achse/);
+      assert.deepEqual([...request.text.format.schema.properties.observation.enum], ['normal', 'uncertain', 'spaghetti', 'detached_part', 'shifted_layers']);
+      return { status: 'completed', output_text: JSON.stringify({ observation, reason: 'Bildbefund' }) };
+    } } }) },
     './bridge': { capturePrinterImage: async id => { assert.equal(id, printer.id); captures++; return { jpeg, capturedAt: new Date().toISOString() }; } },
     './decision': decisions, './vision': { printerBedVisionModel: () => 'mock' },
   }, { process: { env }, FormData, Blob, fetch: async (url, options) => {
@@ -657,7 +660,7 @@ test('camera monitor checks only live prints and retries the matching Telegram p
     assert.equal(options.body.get('chat_id'), '-1001234');
     assert.equal(options.body.get('message_thread_id'), '42');
     assert.equal(await options.body.get('photo').text(), jpeg.toString());
-    assert.match(options.body.get('caption'), /P2S/);
+    assert.match(options.body.get('caption'), /Werkstattdrucker/);
     if (++attempts === 1) return { ok: false };
     sent++; return { ok: true, json: async () => ({ ok: true }) };
   } });
@@ -674,8 +677,11 @@ test('camera monitor checks only live prints and retries the matching Telegram p
   };
   await advance();
   assert.equal(captures, 2); assert.equal(sent, 1);
-  verdict = 'uncertain'; await advance(); assert.equal(sent, 1);
-  verdict = 'clear'; await advance(); assert.equal(sent, 1);
-  verdict = 'failure'; await advance(); assert.equal(sent, 2);
-  active = false; await advance(); assert.equal(captures, 5);
+  observation = 'uncertain'; await advance(); assert.equal(sent, 1);
+  observation = 'normal'; await advance(); assert.equal(sent, 1);
+  observation = 'shifted_layers'; await advance(); assert.equal(sent, 2);
+  observation = 'normal'; await advance();
+  observation = 'tilted_bed'; await advance(); assert.equal(sent, 2);
+  observation = 'detached_part'; await advance(); assert.equal(sent, 3);
+  active = false; await advance(); assert.equal(captures, 8);
 });
