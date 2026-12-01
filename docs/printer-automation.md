@@ -97,7 +97,7 @@ und Quoten sind vor größerem Dauerbetrieb noch zu ergänzen.
 - Zwei unterschiedliche, aktuelle Kameraaufnahmen im Abstand von mindestens
   20 Sekunden. OpenAI muss beide als frei erkennen: Platte vorhanden,
   vollständiges Bett sichtbar, keine Teile/Filamentreste/Hände, Konfidenzwert
-  mindestens 0,95. Flache Logo- und Gebrauchsspuren gelten als freie Fläche. Dieser Modellwert ist keine kalibrierte Fehlerwahrscheinlichkeit.
+  mindestens 0,95. Flache Logo- und Gebrauchsspuren gelten als freie Fläche. Bei dunklen Aufnahmen prüft die Bildauswertung zusätzlich eine aufgehellte Ansicht derselben Aufnahme. Schatten sind zulässig, wenn die Oberfläche darin erkennbar bleibt. Beide für den Start erforderlichen Kamerabilder müssen weiterhin getrennt aufgenommen werden. Dieser Modellwert ist keine kalibrierte Fehlerwahrscheinlichkeit.
 - Testbetrieb, begrenzte Druckserien (1–100), erneute Statusprüfung vor jedem
   Start, Datenbank-Leases, Versionsprüfung gegen zwischenzeitliches Ausschalten,
   dauerhafte Startreservierung und Ausführungsprotokoll.

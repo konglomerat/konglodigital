@@ -1,11 +1,21 @@
+import sharp from "sharp";
 import { createOpenAIClient } from "@/lib/openai";
 import { readPlateLogoReference } from "./local-state";
 import type { BedVerdict } from "./types";
 
 export const printerBedVisionModel = () => process.env.PRINTER_BED_VISION_MODEL || "gpt-4.1";
 
+async function brightenShadows(jpeg: Buffer) {
+  const frame = sharp(jpeg, { limitInputPixels: 12_000_000 });
+  const sample = await frame.clone().resize(64, 48, { fit: "fill" }).greyscale().raw().toBuffer();
+  const darkPixels = sample.reduce((count, brightness) => count + Number(brightness < 55), 0);
+  if (darkPixels < sample.length / 4) return null;
+  // Only lift existing tones. Pure black stays black and geometry is preserved.
+  return frame.gamma(1, 2.4).jpeg({ quality: 92 }).toBuffer();
+}
+
 export async function inspectPrinterBed(jpeg: Buffer, printerId: string): Promise<BedVerdict> {
-  const logo = await readPlateLogoReference(printerId);
+  const [logo, brightened] = await Promise.all([readPlateLogoReference(printerId), brightenShadows(jpeg)]);
   const image = (bytes: Buffer) => ({ type: "input_image" as const, image_url: `data:image/jpeg;base64,${bytes.toString("base64")}`, detail: "high" as const });
   const result = await createOpenAIClient().responses.create({
     model: printerBedVisionModel(),
@@ -21,9 +31,11 @@ export async function inspectPrinterBed(jpeg: Buffer, printerId: string): Promis
     } } },
     input: [{ role: "system", content: [{ type: "input_text", text:
       "Prüfe das Kamerabild eines 3D-Druckers. Die Ausgabe steuert einen automatischen Druckstart. " +
-      "empty ist nur erlaubt, wenn die gesamte nutzbare Druckplatte gut sichtbar, eingelegt und frei ist. " +
+      "empty ist nur erlaubt, wenn die gesamte nutzbare Druckfläche beurteilbar, die Platte eingelegt und frei ist. " +
       "Auf Bambu-Druckplatten gehört das mittige Bambu-Logo zur Oberfläche. Seine eindeutig erkennbaren, flachen Konturen zählen als freie Fläche. " +
       "Die Platte darf Gebrauchsspuren haben. Flache Abdrücke, Kratzer, Farbunterschiede und Glanzpunkte der Textur sind mit empty vereinbar. " +
+      "Ein Schatten oder ein Helligkeitsverlauf allein ist kein Hindernis. Ist die Oberfläche auch im Schatten durchgehend erkennbar, kann die Fläche als frei gelten. " +
+      "Der Druckkopf im Bild ist nur relevant, wenn er tatsächlich nutzbare Druckfläche verdeckt. " +
       "Für occupied benenne, welches aufliegende Material wo erkennbar ist, etwa einen Filamentstrang, Brim, Skirt, ein Druckteil oder Werkzeug. " +
       "Beurteile Form, erkennbare Materialkanten, Schatten und Verdeckung der Plattentextur im Zusammenhang. Auch sehr dünnes, aber erkennbares Filament zählt. " +
       "Prüfe die Fläche auf und um das Logo. Die Lage in der Mitte allein identifiziert kein Logo. " +
@@ -38,6 +50,10 @@ export async function inspectPrinterBed(jpeg: Buffer, printerId: string): Promis
         { type: "input_text" as const, text: "Jetzt folgt die zu prüfende Gesamtaufnahme. Vergleiche Form und Anordnung der Linien mit dem Ausschnitt, auch bei anderer Größe, Perspektive oder Helligkeit. Die vier zusammengehörenden rechteckigen Umrisse sind die Logomarkierung. Der Vergleich gilt ausschließlich für ihre Geometrie. Prüfe zusätzliche Linien, Objekte und Material auch innerhalb des Logos. Beurteile Plattensitz, Sichtbarkeit und Belegung ausschließlich anhand der Gesamtaufnahme." },
       ] : []),
       image(jpeg),
+      ...(brightened ? [
+        { type: "input_text" as const, text: "Dieselbe Aufnahme mit aufgehellten Schatten. Prüfe die dunklen Bereiche in beiden Ansichten. Vollständig verdeckte, abgeschnittene oder trotz Aufhellung unlesbare Druckfläche bleibt unklar." },
+        image(brightened),
+      ] : []),
     ] }],
   }, { timeout: 25_000, maxRetries: 0 });
   if (result.status !== "completed" || !result.output_text) throw new Error("Vision incomplete");

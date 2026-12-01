@@ -625,19 +625,31 @@ test('photo checks deduplicate concurrent requests, persist results and reject r
 test('OpenAI vision sends the camera image and rejects incomplete or malformed decisions', async () => {
   let result = { status: 'completed', output_text: JSON.stringify(empty) }; let input;
   const vision = compile('src/lib/printer-automation/vision.ts', {
+    sharp: { default: sharp },
     './local-state': { readPlateLogoReference: async id => id === 'right' ? Buffer.from('logo') : null },
     '@/lib/openai': { createOpenAIClient: () => ({ responses: { create: async value => { input = value; return result; } } }) },
   }, { process: { env: {} } });
-  assert.equal((await vision.inspectPrinterBed(Buffer.from('jpeg'), 'other')).state, 'empty');
+  const frame = value => sharp({ create: { width: 100, height: 80, channels: 3, background: { r: value, g: value, b: value } } }).jpeg().toBuffer();
+  const bright = await frame(170), dark = await frame(20);
+  const url = bytes => 'data:image/jpeg;base64,' + bytes.toString('base64');
+  assert.equal((await vision.inspectPrinterBed(bright, 'other')).state, 'empty');
   assert.equal(input.store, false);
-  assert.equal(input.input[1].content[0].image_url, 'data:image/jpeg;base64,anBlZw==');
+  assert.equal(input.input[1].content[0].image_url, url(bright));
   assert.equal(input.input[1].content.length, 1);
-  await vision.inspectPrinterBed(Buffer.from('fresh'), 'right');
+  await vision.inspectPrinterBed(bright, 'right');
   assert.deepEqual(Array.from(input.input[1].content.filter(part => part.type === 'input_image'), part => part.image_url),
-    ['data:image/jpeg;base64,bG9nbw==', 'data:image/jpeg;base64,ZnJlc2g=']);
+    ['data:image/jpeg;base64,bG9nbw==', url(bright)]);
+  await vision.inspectPrinterBed(dark, 'right');
+  const photos = input.input[1].content.filter(part => part.type === 'input_image');
+  assert.equal(photos.length, 3);
+  assert.equal(photos[1].image_url, url(dark));
+  const lifted = sharp(Buffer.from(photos[2].image_url.split(',')[1], 'base64'));
+  assert.equal((await lifted.metadata()).width, 100);
+  assert.equal((await lifted.metadata()).height, 80);
+  assert.ok((await lifted.stats()).channels[0].mean > 50);
   for (const bad of [{ status: 'incomplete', output_text: JSON.stringify(empty) }, { status: 'completed', output_text: '{' },
     ...[{ confidence: 2 }, { fullBedVisible: 'true' }, { state: 'clear' }].map(patch => ({ status: 'completed', output_text: JSON.stringify({ ...empty, ...patch }) }))]) {
-    result = bad; await assert.rejects(vision.inspectPrinterBed(Buffer.from('jpeg'), 'other'));
+    result = bad; await assert.rejects(vision.inspectPrinterBed(bright, 'other'));
   }
 });
 
