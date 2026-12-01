@@ -2,6 +2,8 @@
 
 Das Terminal lädt die Drucker und modellpassenden Vorlagen von digital.konglomerat.org. Die sechs Geräte sind auf dem Startbildschirm direkt erreichbar. Oben links führt „Zurück“ zur vorherigen Ansicht. Die Vorlagenauswahl zeigt vier große Kacheln mit den Bildern der jeweiligen Druckplatten pro Seite. Auch beim Wiederholen und vor dem Start ist das Druckbild sichtbar. Bei einem Druck prüft der Dienst die Datei, den aktuellen Druckerstatus und die Filamentzuordnung. Den Start bestätigt man auf dem Touchscreen. Eine bestätigte Leermeldung geht ins Telegram-Thema der Werkstatt.
 
+Zum Buchen fertiger Teile am Touchscreen den Drucker auswählen und „Druck bewerten“ öffnen. Nach Auswahl des Auftrags zeigt „Gelungen“ die erkannte Stückzahl. Über „Stückzahl anpassen“ lässt sich pro Bauteil die Zahl der brauchbaren Stücke ändern. „Fehlgeschlagen“ erfasst einen Fehldruck mit null Teilen. „Bestand“ zeigt die auf dem Terminal und in KongloDigital gebuchten Teile aller Drucker.
+
 ## In der Werkstatt
 
 Das Netzwerkkabel kommt in CN3. Das Board benötigt Strom und ein Netz mit DHCP und ausgehendem TCP-Port 7743 zum Terminaldienst. Oben rechts zeigt das Display die aktive Verbindung. Über LAN arbeitet es unabhängig vom Mac. Für USB den ST-LINK-Port CN15 mit dem eingerichteten Mac verbinden. Sein USB-Dienst übernimmt bei LAN-Ausfall. Beide Wege benutzen denselben Online-Katalog und dasselbe Auftragsjournal auf dem Server.

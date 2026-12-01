@@ -18,6 +18,7 @@ import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlparse
@@ -74,6 +75,7 @@ def fetch(url, token, body=None, binary=False):
                 401: "Anmeldung pruefen",
                 403: "Kein Zugriff",
                 404: "Vorlage nicht gefunden",
+                409: "Stand geändert. Liste neu öffnen.",
                 503: "Dienst nicht verfuegbar",
             }.get(exc.code, "Dienst meldet Fehler " + str(exc.code))
         ) from None
@@ -454,10 +456,10 @@ class Terminal:
         self.seq = secrets.randbelow(800000000) + 1
         self.actions = []
 
-    def api(self, printer=None, fmt=None, template=None, body=None):
+    def api(self, printer=None, fmt=None, template=None, body=None, *, offset=None, job=None):
         args = {
             k: v
-            for k, v in (("printer", printer), ("format", fmt), ("template", template))
+            for k, v in (("printer", printer), ("format", fmt), ("template", template), ("offset", offset), ("job", job))
             if v is not None
         }
         return fetch(
@@ -474,6 +476,8 @@ class Terminal:
             try:
                 image = self.api(printer, "image", tid)
             except MissingResource:
+                if not template.get("plate"):
+                    raise
                 image = toolpath_preview(
                     self.api(printer, "file", tid), template["plate"]
                 )
@@ -632,6 +636,7 @@ class Terminal:
             else ("Keine vorherige Vorlage", None),
             ("Vorlage auswählen", lambda: self.template_page(0)),
             ("Als geleert melden", lambda: self.confirm_empty(self.printer)),
+            ("Druck bewerten", lambda: self.production_list(0)),
         ]
         self.page(
             self.printer["name"],
@@ -641,6 +646,185 @@ class Terminal:
             back=lambda: self.printer_page(self.printer_offset),
             images={0: last} if last else {},
         )
+
+    def review_preview(self, template_id, title):
+        if not template_id:
+            return None
+        return next(
+            (t for t in self.templates if t["id"] == template_id),
+            {"id": template_id, "name": title},
+        )
+
+    def production_list(self, offset):
+        self.page(
+            "Druck bewerten",
+            "Offene Drucke werden geladen …",
+            [],
+            back=self.printer_menu,
+        )
+        result = self.api(self.printer["id"], "production", offset=offset)
+        rows = []
+        images = {}
+        for index, job in enumerate(result["rows"]):
+            moment = datetime.fromisoformat(
+                job["finished_at"].replace("Z", "+00:00")
+            ).astimezone(ZoneInfo("Europe/Berlin"))
+            label = moment.strftime("%d.%m. %H:%M") + " · " + job["title"]
+            rows.append(
+                (label, lambda job=job: self.production_detail(job["id"], offset))
+            )
+            if job["template_id"]:
+                images[index] = self.review_preview(job["template_id"], job["title"])
+        if result["more"]:
+            rows.append(("Weitere Drucke", lambda: self.production_list(offset + 4)))
+        self.page(
+            "Druck bewerten",
+            self.printer["name"],
+            rows or [("Keine offenen Drucke", None)],
+            images=images,
+            extra=("Bestand", lambda: self.production_stock(0, offset)),
+            back=(
+                (lambda: self.production_list(offset - 4))
+                if offset
+                else self.printer_menu
+            ),
+        )
+
+    def production_stock(self, offset, origin):
+        result = self.api(self.printer["id"], "stock", offset=offset)
+        rows = [(f"{r['quantity']} × {r['part']}", None) for r in result["rows"]]
+        self.page(
+            "Produktionsbestand",
+            "Bestätigte Teile aller Drucker",
+            rows or [("Noch keine Teile gebucht", None)],
+            extra=(
+                ("Weiter", lambda: self.production_stock(offset + 4, origin))
+                if result["more"]
+                else None
+            ),
+            back=(
+                (lambda: self.production_stock(offset - 4, origin))
+                if offset
+                else lambda: self.production_list(origin)
+            ),
+        )
+
+    def production_detail(self, job_id, origin):
+        parent = lambda: self.production_list(origin)
+        self.page("Druck bewerten", "Stückzahl wird geladen …", [], back=parent)
+        job = self.api(self.printer["id"], "production", job=job_id)
+        parts = [dict(p) for p in job["items"]] or [
+            {"name": job["part"], "quantity": 0}
+        ]
+
+        def save(outcome):
+            items = [p for p in parts if p["quantity"] > 0] if outcome == "good" else []
+            self.page("Bewertung speichern", job["title"], [], back=parent)
+            self.api(
+                body={
+                    "action": "production",
+                    "printer": self.printer["id"],
+                    "id": job_id,
+                    "outcome": outcome,
+                    "items": items,
+                }
+            )
+            title = (
+                f"{sum(p['quantity'] for p in items)} Stück gebucht"
+                if items
+                else "Fehldruck erfasst"
+            )
+            self.page(
+                title,
+                job["title"],
+                [
+                    ("Weitere Drucke bewerten", lambda: self.production_list(0)),
+                    ("Bestand ansehen", lambda: self.production_stock(0, 0)),
+                ],
+                back=self.printer_menu,
+            )
+
+        def failed():
+            self.page(
+                "Fehldruck erfassen?",
+                job["title"],
+                [("Ja, als fehlgeschlagen speichern", lambda: save("failed"))],
+                back=review,
+            )
+
+        def adjust(index, value):
+            part = parts[index]
+            back = choose_part if len(parts) > 1 else review
+
+            def apply():
+                part["quantity"] = value
+                back()
+
+            rows = [
+                (f"{value} gute Stücke übernehmen", apply),
+                ("-1", lambda: adjust(index, value - 1)) if value else ("-1", None),
+                (
+                    ("+1", lambda: adjust(index, value + 1))
+                    if value < 100000
+                    else ("+1", None)
+                ),
+                (
+                    ("-10", lambda: adjust(index, max(0, value - 10)))
+                    if value
+                    else ("-10", None)
+                ),
+                (
+                    ("+10", lambda: adjust(index, min(100000, value + 10)))
+                    if value < 100000
+                    else ("+10", None)
+                ),
+            ]
+            self.page("Stückzahl anpassen", part["name"], rows, primary=0, back=back)
+
+        def choose_part(offset=0):
+            if len(parts) == 1:
+                return adjust(0, parts[0]["quantity"])
+            rows = [
+                (
+                    f"{p['quantity']} × {p['name']}",
+                    lambda i=i: adjust(i, parts[i]["quantity"]),
+                )
+                for i, p in enumerate(parts[offset : offset + 4], offset)
+            ]
+            self.page(
+                "Bauteil wählen",
+                job["title"],
+                rows,
+                extra=(
+                    ("Weiter", lambda: choose_part(offset + 4))
+                    if offset + 4 < len(parts)
+                    else None
+                ),
+                back=(lambda: choose_part(offset - 4)) if offset else review,
+            )
+
+        def review():
+            total = sum(p["quantity"] for p in parts)
+            rows = [
+                (
+                    (f"Gelungen · {total} Stück buchen", lambda: save("good"))
+                    if total
+                    else ("Gute Stückzahl fehlt", None)
+                ),
+                ("Stückzahl anpassen" if total else "Stückzahl eingeben", choose_part),
+                ("Fehlgeschlagen", failed),
+            ]
+            preview = self.review_preview(job["template"], job["title"])
+            self.page(
+                job["title"],
+                self.printer["name"],
+                rows,
+                primary=0 if total else 1,
+                featured=preview,
+                back=parent,
+            )
+
+        review()
 
     def template_page(self, n):
         size = 4
@@ -657,9 +841,11 @@ class Terminal:
             layout="CARDS",
             images=dict(enumerate(templates)),
             back=(lambda: self.template_page(n - size)) if n else self.printer_menu,
-            extra=("Weiter", lambda: self.template_page(n + size))
-            if n + size < len(self.templates)
-            else None,
+            extra=(
+                ("Weiter", lambda: self.template_page(n + size))
+                if n + size < len(self.templates)
+                else None
+            ),
         )
         if n + size < len(self.templates):
             for t in self.templates[n + size : n + 2 * size]:
@@ -836,6 +1022,7 @@ class Terminal:
     def run(self):
         self.home()
         heartbeat = time.monotonic()
+        display_confirmed = False
         while True:
             if self.menu_refresh:
                 future, refresh = self.menu_refresh
@@ -847,6 +1034,9 @@ class Terminal:
                 self.port.write(b"ALIVE\n")
                 heartbeat = time.monotonic()
             event = self.port.readline(128).decode("ascii", "replace").strip().split()
+            if not display_confirmed and event == ["PAGE_OK", str(self.seq)]:
+                print("Startansicht vom Display bestätigt", flush=True)
+                display_confirmed = True
             if event[:2] == ["TERMINAL/1", "READY"]:
                 self.home()
             self.flush_pictures()

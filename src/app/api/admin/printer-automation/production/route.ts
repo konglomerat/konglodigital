@@ -2,7 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { fetchPrinterMetadataCached } from "@/lib/bambu-cloud";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { adminAutomationRequest, AutomationError } from "@/lib/printer-automation/auth";
-import { checkedParts, partTitle } from "@/lib/printer-automation/production-parts";
+import { saveProductionReview } from "@/lib/printer-automation/production-review";
+import { partTitle } from "@/lib/printer-automation/production-parts";
 import { layoutFields, productionLayout } from "@/lib/printer-automation/production-layout";
 import { readLimitedBody } from "@/lib/printer-automation/templates";
 
@@ -65,32 +66,7 @@ export const GET = (request: NextRequest) =>
 
 export const POST = (request: NextRequest) =>
   adminAutomationRequest(request, async (user) => {
-    const { id, outcome, items, revision } = JSON.parse(
-      (await readLimitedBody(request.body, 32_768)).toString(),
-    );
-    if (
-      !uuid.test(id) ||
-      !["good", "failed"].includes(outcome) ||
-      (revision !== null && (typeof revision !== "string" || !Number.isFinite(Date.parse(revision))))
-    )
-      throw new AutomationError("Ungültige Bewertung.");
-    const parts = outcome === "good" ? checkedParts(items) : [];
-    if (!parts) throw new AutomationError("Bitte Bauteil und eine positive ganze Stückzahl angeben.");
-    let update = createSupabaseAdminClient()
-      .from("printer_production")
-      .update({ outcome, items: parts, reviewed_at: new Date().toISOString(), reviewed_by: user })
-      .eq("id", id)
-      .eq("machine_failed", false);
-    update =
-      revision === null
-        ? update.eq("outcome", "pending").is("reviewed_at", null)
-        : update.eq("reviewed_at", revision);
-    const { data, error } = await update.select("id").maybeSingle();
-    if (error) throw error;
-    if (!data)
-      throw new AutomationError(
-        "Das Ergebnis wurde bereits erfasst oder geändert. Bitte die Liste aktualisieren.",
-        409,
-      );
+    const input = JSON.parse((await readLimitedBody(request.body, 32_768)).toString());
+    await saveProductionReview(input, user);
     return NextResponse.json({ ok: true });
   });

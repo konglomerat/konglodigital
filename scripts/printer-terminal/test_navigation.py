@@ -78,3 +78,44 @@ class Navigation(unittest.TestCase):
         self.assertIsNone(app.check)
         app.actions[7]()
         self.assertIn(b"Teil 0", app.port.write.call_args.args[0])
+
+    def test_device_books_only_after_confirmation_and_keeps_each_part(self):
+        app = Terminal.__new__(Terminal)
+        app.seq, app.port = 6, Mock()
+        app.printer = {"id": "p1", "name": "P2S"}
+        app.production_list = Mock()
+        app.api = Mock(
+            return_value={
+                "title": "Batteriefach",
+                "id": "job",
+                "template": None,
+                "items": [
+                    {"name": "Fach", "quantity": 9},
+                    {"name": "Clip", "quantity": 2},
+                ],
+            }
+        )
+        app.production_detail("job", 0)
+        self.assertIn(b"11 St", app.port.write.call_args.args[0])
+        app.actions[2]()  # Failed? Back out, without submitting.
+        app.actions[7]()
+        app.actions[1]()  # Select part, reduce the number of good clips.
+        app.actions[1]()
+        app.actions[1]()
+        app.actions[0]()
+        app.actions[7]()
+        self.assertEqual(app.api.call_count, 1)
+        app.actions[0]()
+        self.assertEqual(
+            app.api.call_args.kwargs["body"],
+            {
+                "action": "production",
+                "printer": "p1",
+                "id": "job",
+                "outcome": "good",
+                "items": [
+                    {"name": "Fach", "quantity": 9},
+                    {"name": "Clip", "quantity": 1},
+                ],
+            },
+        )
