@@ -30,7 +30,7 @@ test('database enforces private storage, exclusive leases and exactly one durabl
     sql(readFileSync(new URL('../supabase/migrations/20261024150000_printer_automation.sql', import.meta.url), 'utf8'));
     sql(readFileSync(new URL('../supabase/migrations/20261024190000_printer_material.sql', import.meta.url), 'utf8'));
     sql(readFileSync(new URL('../supabase/migrations/20261130193000_printer_series_pause.sql', import.meta.url), 'utf8'));
-    for (const migration of ['20261130200000_printer_clearance_notice', '20261130203000_telegram_clearance_check','20261201150000_printer_production']) {
+    for (const migration of ['20261130200000_printer_clearance_notice', '20261130203000_telegram_clearance_check','20261201150000_printer_production', '20261202120000_printer_camera_position']) {
       sql(readFileSync(new URL(`../supabase/migrations/${migration}.sql`, import.meta.url), 'utf8'));
     }
     const user = '11111111-1111-1111-1111-111111111111';
@@ -94,6 +94,12 @@ test('database enforces private storage, exclusive leases and exactly one durabl
     assert.equal(requestCheck(revision), 't');
     assert.equal(sql('select lease_token from public.printer_automations'), '');
     assert.equal(requestCheck(revision), 'f', 'repeat callback');
+    assert.equal(sql('select clearance_requested_at is not null from public.printer_automations'), 't');
+    sql("update public.printer_automations set clearance_check=replace(clearance_check,'pending:','checked:')");
+    assert.equal(requestCheck(revision), 'f', 'fresh checked clearance cannot be replayed');
+    sql("update public.printer_automations set clearance_requested_at=now()-interval '31 minutes'");
+    assert.equal(requestCheck(revision), 't', 'operator can reconfirm an expired clearance');
+    assert.equal(sql("select clearance_requested_at > now()-interval '1 minute' from public.printer_automations"), 't');
     assert.equal(sql('select remaining_runs from public.printer_automations'), '1');
     assert.throws(() => sql(`set role authenticated; select public.request_printer_clearance_check('${runA}',1)`));
     configure('off'); configure('armed', true);

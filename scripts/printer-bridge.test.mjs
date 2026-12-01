@@ -171,3 +171,31 @@ test('control routes send only allowed job-scoped commands to the configured con
   for (const action of ['pause', 'resume', 'stop']) assert.deepEqual(await (await invoke(action)).json(), { state: 'accepted' });
   assert.deepEqual(calls.map(([cmd, r]) => [cmd, r.printerId, r.action, r.jobKey]), ['pause', 'resume', 'stop'].map(a => [['/control'], 'p1', a, 'task:123']));
 });
+
+test('camera pose is A1 mini only, expires and is claimed once across bridge restarts', async t => {
+  const stateDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'camera-position-'));
+  t.after(() => fs.rm(stateDirectory, { recursive: true, force: true }));
+  const token = 'z'.repeat(32);
+  const config = { token, stateDirectory, liveEnabled: true, printers: ['A1 mini','P1S'].map((model, i) => ({
+    id: 'p'+i, model, camera: { type: 'bambu-cloud' }, controlCommand: ['/control'], startCommand: ['/start'],
+  })) };
+  let moves = 0;
+  async function start() {
+    const server = createBridgeServer(config, { adapter: async (_, req) => {
+      assert.equal(req.operation, 'camera-position'); assert.equal(req.printerId, 'p0'); moves++; return { state: 'accepted' };
+    } });
+    server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    return async (id, patch = {}) => fetch(`http://127.0.0.1:${server.address().port}/v1/printers/${id}/camera-position`, {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ cycle: 'null:1', expectedJob: null, capturedAt: new Date().toISOString(), ...patch }),
+    });
+  }
+  const position = await start();
+  assert.equal((await position('p1')).status, 403);
+  assert.equal((await (await position('p0', { capturedAt: new Date(0).toISOString() })).json()).state, 'rejected');
+  assert.equal((await (await position('p0')).json()).state, 'accepted');
+  const restarted = await start();
+  assert.equal((await (await restarted('p0')).json()).state, 'unknown');
+  assert.equal(moves, 1);
+});

@@ -61,3 +61,15 @@ export function normalizePrinterModel(value: string) {
   const aliases: Record<string, string> = { A1MINI: "A1MINI", A1M: "A1MINI", N1: "A1MINI", C11: "P1S", P1S: "P1S", N2S: "A1", A1: "A1", H2D: "H2D" };
   return aliases[normalized] ?? normalized;
 }
+
+export function needsCameraPosition(automation: Automation, printer: BambuPrinter, verdict: BedVerdict, now: number) {
+  if (normalizePrinterModel(printer.model) !== "A1MINI" || !isFreshIdle(printer, now)
+    || automation.phase !== "watching" || automation.mode !== "armed" || automation.series_paused || automation.remaining_runs < 1
+    || verdict.state !== "uncertain" || !verdict.platePresent || verdict.personOrHandVisible) return false;
+  if (verdict.cameraView === "clearTravel") return true;
+  const age = now - Date.parse(automation.clearance_requested_at ?? "");
+  return verdict.cameraView === "limitedTravel" && !!automation.last_run_id
+    && printer.finishedJobName === `konglo-${automation.last_run_id}`
+    && automation.clearance_check === `checked:${automation.last_run_id}:${automation.revision}`
+    && age >= 0 && age <= 30 * 60_000;
+}

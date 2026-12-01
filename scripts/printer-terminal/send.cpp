@@ -37,7 +37,8 @@ static long long nowMs() {
 static void diag(const char *key,int v) { dprintf(STDERR_FILENO,"TERMINAL %s %d\n",key,v); }
 int main(int argc, char **argv) {
     alarm(145);
-    if (argc != 2 || (strcmp(argv[1],"probe") && strcmp(argv[1],"print") && strcmp(argv[1],"control"))) return 2;
+    if (argc != 2 || (strcmp(argv[1],"probe") && strcmp(argv[1],"print") && strcmp(argv[1],"control") && strcmp(argv[1],"position"))) return 2;
+    const bool position = !strcmp(argv[1],"position");
     const bool control = !strcmp(argv[1],"control");
     const bool probe = !strcmp(argv[1],"probe");
     std::string input;
@@ -76,11 +77,29 @@ int main(int argc, char **argv) {
     std::mutex reportLock;
     const Str sequence = std::to_string(nowMs());
     std::atomic<bool> accepted{false}, rejected{false};
+    Str motionSequence;
+    const auto expectedJob = cfg.value("expectedJob", Str{});
+    bool motionStarted = false, motionInterrupted = false;
     BBL::OnMessageFn message=[&](Str id, Str report) {
         if (id!=device) return;
         auto root=Json::parse(report,nullptr,false);
         if (!root.is_object() || !root.contains("print") || !root["print"].is_object()) return;
         const auto &p=root["print"];
+        if (position) {
+            std::lock_guard<std::mutex> lock(reportLock);
+            if (controlField(p,"command") == "gcode_line" && !motionSequence.empty()
+                && controlField(p,"sequence_id") == motionSequence) {
+                const auto result = controlField(p,"result");
+                accepted = (result == "SUCCESS" || result == "success") && (!p.contains("err_code") || controlField(p,"err_code") == "0");
+                rejected = !accepted;
+            }
+            if (controlField(p,"command") != "push_status") return;
+            liveReport.merge_patch(p);
+            if (motionStarted && !cameraMotionIdle(liveReport, expectedJob)) motionInterrupted = true;
+            if (p.contains("gcode_state") && p.contains("home_flag") && p.contains("print_error") && p.contains("hms")
+                && p.contains("bed_target_temper") && p.contains("nozzle_target_temper")) seen = nowMs();
+            return;
+        }
         if (control) {
             if (controlField(p,"sequence_id") == sequence && controlField(p,"command") == cfg.at("action")) {
                 const auto result = controlField(p, "result");
@@ -136,6 +155,56 @@ int main(int argc, char **argv) {
             std::chrono::system_clock::now().time_since_epoch()).count();
         return latestStart && wall >= latestStart;
     };
+    if (position) {
+        const Str user = api<Str(*)(void*)>(lib,"bambu_network_get_user_id")(agent);
+        auto safe = [&]() { // caller holds reportLock
+            return connected && !motionInterrupted && nowMs()-seen <= 5000 && cameraMotionIdle(liveReport, expectedJob);
+        };
+        auto sendMotion = [&](const Str &code, const Str &seq, bool requireHomed) {
+            {
+                std::lock_guard<std::mutex> lock(reportLock);
+                if (user.empty() || !safe() || (!motionStarted && expired()) ||
+                    (requireHomed && (liveReport["home_flag"].get<unsigned>() & 7) != 7)) std::_Exit(motionStarted ? 20 : 16);
+                motionSequence = seq;
+                accepted = rejected = false;
+                motionStarted = true;
+            }
+            Json cmd = {{"print",{{"command","gcode_line"},{"param",code},{"sequence_id",seq},{"user_id",user}}}};
+            if (refresh(agent,device,cmd.dump(),0,0) != 0) std::_Exit(20);
+            for (int i=0; i<320 && !accepted && !rejected; ++i) pump();
+            if (!accepted) std::_Exit(20);
+        };
+        auto awaitHomed = [&](long long after, int timeoutMs) {
+            const auto deadlineMs = nowMs() + timeoutMs;
+            for (int i=0; nowMs() < deadlineMs; ++i) {
+                if (i%60 == 0) poll();
+                pump();
+                std::lock_guard<std::mutex> lock(reportLock);
+                if (motionInterrupted || !connected) std::_Exit(20);
+                if (seen > after && safe() && (liveReport["home_flag"].get<unsigned>() & 7) == 7) return;
+            }
+            std::_Exit(20);
+        };
+        // Require a second full status after our own poll, even if the SDK had a cached first report.
+        const auto requestedAt = nowMs();
+        poll();
+        for (int i=0; i<200 && seen <= requestedAt; ++i) pump();
+        if (seen <= requestedAt) std::_Exit(12);
+        bool homed;
+        {
+            std::lock_guard<std::mutex> lock(reportLock);
+            if (!safe() || expired() || !latestStart) std::_Exit(16);
+            homed = (liveReport["home_flag"].get<unsigned>() & 7) == 7;
+        }
+        if (!homed) {
+            sendMotion("G28\n", sequence, false);
+            awaitHomed(nowMs(), 35'000);
+        }
+        sendMotion("M211 S\nM211 X1 Y1 Z1\nM1002 push_ref_mode\nG90\nG1 Z60 F300\nM400\n"
+                   "G1 X5 Y90 F600\nM400\nM1002 pop_ref_mode\nM211 R\n", std::to_string(std::stoll(sequence)+1), true);
+        awaitHomed(nowMs(), 8'000);
+        std::_Exit(0);
+    }
     if (control) {
         const Str target = cfg.at("jobKey"), action = cfg.at("action");
         {

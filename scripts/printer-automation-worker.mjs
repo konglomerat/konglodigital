@@ -15,7 +15,7 @@ process.on('SIGTERM', () => { stopped = true; controller.abort(); });
 do {
   try {
     const response = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${secret}` },
-      redirect: 'error', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(monitor ? 590_000 : 115_000)]) });
+      redirect: 'error', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(monitor ? 590_000 : 245_000)]) });
     if (!response.ok) throw new Error(`Worker HTTP ${response.status}`);
     await response.json();
     console.log(`${new Date().toISOString()} ${monitor ? "Print monitor" : "Printer automation"} checked`);

@@ -4,8 +4,8 @@ import type { BambuPrinter } from "@/lib/bambu";
 import { can } from "@/lib/access/access";
 import { loadAccessOf } from "@/lib/access/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { capturePrinterImage, dispatchPrint, getBridgeHealth } from "./bridge";
-import { confirmClearBed, isFreshIdle, isFreshPrinterState, normalizePrinterModel, observeIdle } from "./decision";
+import { capturePrinterImage, dispatchPrint, positionForCamera, getBridgeHealth } from "./bridge";
+import { confirmClearBed, isFreshIdle, isFreshPrinterState, normalizePrinterModel, needsCameraPosition, observeIdle } from "./decision";
 import { notifySeriesClearance } from "./print-monitor";
 import { savePhotoBedCheck } from "./local-state";
 import { inspectPrinterBed, printerBedVisionModel } from "./vision";
@@ -112,6 +112,12 @@ export async function runAutomationTick() {
       }
       const idle = observeIdle(automation, printer, now);
       const checkKey = `${automation.last_run_id}:${automation.revision}`;
+      if (automation.camera_position === `pending:${checkKey}`) {
+        await save({ mode: "off", phase: "blocked", clear_since: null,
+          last_message: "Kamerafahrt unbestätigt. Bitte den A1 Mini prüfen und die Serie erneut freigeben." });
+        return { printerId, result: "position-unconfirmed" };
+      }
+      if (Date.parse(automation.camera_settle_until ?? "") > now) return { printerId, result: "camera-settling" };
       if (automation.clearance_check === `pending:${checkKey}` && printer?.status === "idle" && isFreshPrinterState(printer, now)) {
         const image = await capturePrinterImage(printerId);
         const verdict = await inspectPrinterBed(image.jpeg, printerId);
@@ -143,11 +149,34 @@ export async function runAutomationTick() {
         return { printerId, result: "camera-unavailable" };
       }
       const image = await capturePrinterImage(printerId);
-      const verdict = await inspectPrinterBed(image.jpeg, printerId);
+      const canPosition = !!capability.canPosition && automation.mode === "armed" && !automation.series_paused
+        && process.env.PRINTER_AUTOMATION_LIVE_ENABLED === "true" && normalizePrinterModel(printer!.model) === "A1MINI"
+        && automation.camera_position !== `done:${checkKey}`;
+      const verdict = await inspectPrinterBed(image.jpeg, printerId, canPosition);
+      if (canPosition && verdict.state === "uncertain" && Date.now() - Date.parse(image.capturedAt) < MAX_IMAGE_AGE_MS) {
+        const latest = (await fetchPrintersFromCloud()).find(p => p.id === printerId);
+        if (latest && needsCameraPosition(automation, latest, verdict, Date.now())) {
+          // Claim once per plate before any external side effect, including across worker restarts.
+          if (!await save({ camera_position: `pending:${checkKey}`, clear_since: null, last_verdict: null, last_image_hash: null,
+            lease_until: new Date(Date.now() + 130_000).toISOString(), last_message: "A1 Mini fährt in Kameraposition." })) {
+            return { printerId, result: "configuration-changed" };
+          }
+          const receipt = await positionForCamera(printerId, checkKey, image.capturedAt,
+            verdict.cameraView === "limitedTravel" ? latest.finishedJobName! : null).catch(() => "unknown");
+          await save({ camera_position: `done:${checkKey}`, last_observed_at: latest.statusObservedAt,
+            camera_settle_until: receipt === "accepted" ? new Date(Date.now() + 45_000).toISOString() : null,
+            ...(receipt === "unknown" ? { mode: "off", phase: "blocked" } : {}),
+            last_message: receipt === "accepted" ? "Kameraposition angefahren. Die nächste Prüfung verwendet ein neues Bild."
+              : receipt === "rejected" ? "Keine Kamerafahrt. Der A1 Mini war bei der Gegenprüfung nicht fahrbereit."
+              : "Kamerafahrt unbestätigt. Bitte den A1 Mini prüfen und die Serie erneut freigeben." });
+          return { printerId, result: `camera-position-${receipt}` };
+        }
+      }
       const clear = confirmClearBed(automation, verdict, image, Date.now());
       const saved = await save({ idle_since: idle.idleSince, last_observed_at: printer!.statusObservedAt!,
         clear_since: clear.clearSince, last_image_hash: image.hash, last_image_at: image.capturedAt, last_verdict: verdict,
-        last_message: clear.ready ? "Druckbett zweimal als frei erkannt." : clear.clearSince ? "Erstes freies Bild. Warte auf eine zweite aktuelle Aufnahme." : verdict.reason });
+        last_message: clear.ready ? "Druckbett zweimal als frei erkannt." : clear.clearSince ? "Erstes freies Bild. Warte auf eine zweite aktuelle Aufnahme." : canPosition && verdict.cameraView === "limitedTravel" && verdict.state === "uncertain"
+          ? `${verdict.reason} Fahrweg verdeckt. ${automation.last_run_id ? "Nach dem Abräumen in Telegram bestätigen." : "Bitte die Platte am Drucker in Kamerasicht bringen."}` : verdict.reason });
       if (!saved || !clear.ready) return { printerId, result: "checked" };
       const { data: templateData, error: templateError } = await db.from("printer_automation_templates").select("*").eq("id", automation.template_id).single();
       if (templateError || !templateData) throw new Error("Template missing");

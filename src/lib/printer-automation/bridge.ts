@@ -49,7 +49,7 @@ export async function getBridgeHealth(): Promise<{ connected: boolean; printers:
     const data = JSON.parse((await readLimitedBody(response.body, 32_768)).toString());
     if (data.version !== 1 || !Array.isArray(data.printers)) throw new Error("Invalid bridge health");
     const printers: BridgePrinter[] = data.printers.filter((p: BridgePrinter) => p && typeof p.id === "string")
-      .map((p: BridgePrinter) => ({ id: p.id, camera: p.camera === true, canStart: p.canStart === true, canControl: p.canControl === true }));
+      .map((p: BridgePrinter) => ({ id: p.id, camera: p.camera === true, canStart: p.canStart === true, canControl: p.canControl === true, canPosition: p.canPosition === true }));
     return { connected: true, printers, message: "Drucker-Dienst verbunden" };
   } catch {
     return { connected: false, printers: [], message: "Drucker-Dienst nicht eingerichtet oder nicht erreichbar. Die Automatik startet keinen Druck." };
@@ -103,4 +103,12 @@ export async function controlPrint(printerId: string, jobKey: string, action: "p
   const { state } = JSON.parse((await readLimitedBody(res.body, 1024)).toString());
   if (state === "rejected") throw new AutomationError("Der Drucker hat den Befehl für diesen Auftrag abgelehnt. Bitte Status und Druckerdisplay prüfen.", 409);
   if (state !== "accepted") throw new AutomationError("Keine eindeutige Rückmeldung. Bitte zuerst den aktuellen Druckerstatus prüfen.", 503);
+}
+
+export async function positionForCamera(printerId: string, cycle: string, capturedAt: string, expectedJob: string | null) {
+  const res = await bridgeRequest(`/v1/printers/${encodeURIComponent(printerId)}/camera-position`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cycle, capturedAt, expectedJob }),
+  }, 110_000);
+  const { state } = JSON.parse((await readLimitedBody(res.body, 1024)).toString());
+  return state === "accepted" || state === "rejected" ? state as "accepted" | "rejected" : "unknown";
 }

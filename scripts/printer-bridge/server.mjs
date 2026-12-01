@@ -56,6 +56,7 @@ export function createBridgeServer(config, { capture = camera => camera.type ===
   const canControl = p => config.liveEnabled === true && Array.isArray(p.controlCommand) && p.controlCommand.length > 0;
   const canStart = p => config.liveEnabled === true && Array.isArray(p.startCommand) && p.startCommand.length > 0;
   const hasCamera = p => ['bambu-jpeg', 'bambu-cloud'].includes(p.camera?.type);
+  const canPosition = p => canStart(p) && canControl(p) && p.camera?.type === 'bambu-cloud' && normalizeModel(p.model) === 'A1MINI';
   return http.createServer(async (req, res) => {
     const supplied = Buffer.from(req.headers.authorization ?? '');
     const expected = Buffer.from(`Bearer ${config.token}`);
@@ -63,12 +64,35 @@ export function createBridgeServer(config, { capture = camera => camera.type ===
     try {
       const url = new URL(req.url, 'http://localhost');
       if (req.method === 'GET' && url.pathname === '/v1/health') {
-        return json(res, 200, { version: 1, printers: [...printers.values()].map(p => ({ id: p.id, camera: hasCamera(p), canStart: canStart(p), ...(canControl(p) ? { canControl: true } : {}) })) });
+        return json(res, 200, { version: 1, printers: [...printers.values()].map(p => ({ id: p.id, camera: hasCamera(p), canStart: canStart(p), ...(canPosition(p) ? { canPosition: true } : {}), ...(canControl(p) ? { canControl: true } : {}) })) });
       }
-      const match = /^\/v1\/printers\/([^/]+)\/(snapshot|start|control)$/.exec(url.pathname);
+      const match = /^\/v1\/printers\/([^/]+)\/(snapshot|start|control|camera-position)$/.exec(url.pathname);
       const id = match && decodeURIComponent(match[1]);
       const printer = printers.get(id);
       if (!printer) return json(res, 404, { error: 'Printer not configured' });
+      if (match[2] === 'camera-position') {
+        if (req.method !== 'POST' || !canPosition(printer)) return json(res, 403, { state: 'rejected' });
+        const { cycle, capturedAt, expectedJob } = await readBody(req, 1024);
+        const age = Date.now() - Date.parse(capturedAt);
+        if (typeof cycle !== 'string' || !/^(?:null|[a-f0-9-]{36}):[0-9]{1,16}$/i.test(cycle)
+          || !Number.isFinite(age) || age < -2000 || age > 60_000
+          || !(expectedJob === null || (typeof expectedJob === 'string' && expectedJob.startsWith('konglo-') && UUID.test(expectedJob.slice(7))))
+          || busy.has(id) || controls.has(id)) return json(res, 200, { state: 'rejected' });
+        busy.add(id);
+        try {
+          const key = createHash('sha256').update(JSON.stringify([id, cycle])).digest('hex');
+          const file = path.join(config.stateDirectory, `camera-position-${key}.json`);
+          try {
+            await fs.writeFile(file, JSON.stringify({ state: 'unknown' }), { flag: 'wx', mode: 0o600, flush: true });
+          } catch (error) {
+            if (error.code === 'EEXIST') return json(res, 200, { state: 'unknown' });
+            throw error;
+          }
+          const receipt = await adapter(printer.controlCommand, { printerId: id, operation: 'camera-position', expectedJob,
+            deadlineMs: Math.min(Date.parse(capturedAt) + 60_000, Date.now() + 45_000) }, 105_000);
+          return json(res, 200, { state: ['accepted', 'rejected'].includes(receipt.state) ? receipt.state : 'unknown' });
+        } finally { busy.delete(id); }
+      }
       if (match[2] === 'control') {
         if (req.method !== 'POST') return json(res, 405, { error: 'POST required' });
         if (!canControl(printer)) return json(res, 503, { error: 'Control unavailable' });

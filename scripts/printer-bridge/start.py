@@ -64,12 +64,22 @@ if __name__ == "__main__":
             req = json.load(sys.stdin)
             try:
                 target = next(p for p in config["printers"] if p["id"] == req["printerId"])
-                if (not config.get("liveEnabled") or req["action"] not in ("pause", "resume", "stop")
+                if (not config.get("liveEnabled")
                         or not 0 < req["deadlineMs"] - time() * 1000 <= 46000):
                     raise Refusal("Bedienauftrag abgelaufen")
+                camera_move = req.get("operation") == "camera-position"
+                if camera_move:
+                    model = target["model"].lower().replace("bambu lab", "").replace(" ", "")
+                    if model != "a1mini":
+                        raise Refusal("Kameraposition nur für A1 Mini")
+                    params = {"expectedJob": req["expectedJob"] or "", "deadlineMs": req["deadlineMs"]}
+                else:
+                    if req["action"] not in ("pause", "resume", "stop"):
+                        raise Refusal("Unbekannter Bedienauftrag")
+                    params = {"jobKey": req["jobKey"], "action": req["action"],
+                              "deadlineMs": req["deadlineMs"], "multiTool": "H2" in target["model"].upper()}
                 sdk_call(native_config(path, target), {"id": target["id"], "name": target["model"]},
-                         Path(scratch), "control", {"jobKey": req["jobKey"], "action": req["action"],
-                         "deadlineMs": req["deadlineMs"], "multiTool": "H2" in target["model"].upper()})
+                         Path(scratch), "position" if camera_move else "control", params)
                 state = "accepted"
             except Refusal:
                 state = "rejected"

@@ -534,15 +534,18 @@ test('page and worker enforce access even when middleware is bypassed', async ()
 });
 
 test('runner never dispatches in test mode or after stale status, revoked rights, failed vision or a lost lease', async () => {
-  for (const scenario of ['material-missing', 'material-changed', 'file-mismatch', 'observe', 'stale', 'revoked', 'vision-error', 'lease-lost', 'changed-config', 'good', 'ambiguous', 'waiting-start']) {
+  for (const scenario of ['position', 'position-again', 'position-pending', 'position-busy', 'position-unknown', 'material-missing', 'material-changed', 'file-mismatch', 'observe', 'stale', 'revoked', 'vision-error', 'lease-lost', 'changed-config', 'good', 'ambiguous', 'waiting-start']) {
     const time = Date.now(); let dispatched = 0; const patches = []; let reserved = false;
     const a = { ...automation, printer_id: 'p1', template_id: 't1', mode: scenario === 'observe' ? 'observe' : 'armed',
       phase: scenario === 'waiting-start' ? 'awaiting_start' : 'watching', remaining_runs: 1, authorized_by: 'admin', revision: 1,
       idle_since: iso(time - types.IDLE_MS), last_observed_at: iso(time - 30_000), clear_since: iso(time - 30_000),
       last_image_hash: 'old', last_verdict: empty, dispatched_at: iso(time), last_run_id: 'previous' };
-    let fetches = 0;
+    const positioning = scenario.startsWith('position');
+    if (scenario === 'position-again') a.camera_position = 'done:previous:1';
+    if (scenario === 'position-pending') a.camera_position = 'pending:previous:1';
+    let fetches = 0, moves = 0;
     const inventory = materials.parseMaterialInventory(externalReport(), 'P1S', iso(time), true);
-    const live = { materialInventory: scenario === 'material-missing' ? undefined : inventory, ...printer, model: 'P1S', statusObservedAt: iso(time), ...(scenario === 'stale' ? { statusStale: true } : {}) };
+    const live = { materialInventory: scenario === 'material-missing' ? undefined : inventory, ...printer, model: positioning ? 'A1 mini' : 'P1S', statusObservedAt: iso(time), ...(scenario === 'stale' ? { statusStale: true } : {}) };
     const db = {
       auth: { admin: { getUserById: async () => ({ data: { user: { id: 'admin' } } }) } },
       rpc: async name => name === 'claim_printer_automation' ? { data: a } : (reserved = scenario !== 'changed-config', { data: reserved }),
@@ -560,17 +563,21 @@ test('runner never dispatches in test mode or after stale status, revoked rights
     const runner = compile('src/lib/printer-automation/runner.ts', {
       './local-state': { savePhotoBedCheck: async () => true },
       './print-monitor': {},
-      'node:crypto': { randomUUID }, '@/lib/bambu-cloud': { fetchPrintersFromCloud: async () => [++fetches > 1 && scenario === 'material-changed' ? { ...live, materialInventory: undefined } : live] },
+      'node:crypto': { randomUUID }, '@/lib/bambu-cloud': { fetchPrintersFromCloud: async () => [++fetches > 1 && scenario === 'material-changed' ? { ...live, materialInventory: undefined } : fetches > 1 && scenario === 'position-busy' ? { ...live, status: 'printing' } : live] },
       '@/lib/access/access': accessChecks,
       '@/lib/access/server': { loadAccessOf: async () => accessForRoles(scenario === 'revoked' ? [] : ['admin']) },
       '@/lib/supabase/admin': { createSupabaseAdminClient: () => db }, './decision': decisions, './types': types,
       './material': materials, './templates': templates,
-      './vision': { inspectPrinterBed: async () => { if (scenario === 'vision-error') throw new Error('down'); return empty; } },
-      './bridge': { getBridgeHealth: async () => ({ connected: true, printers: [{ id: 'p1', camera: true, canStart: true }] }),
+      './vision': { inspectPrinterBed: async () => { if (scenario === 'vision-error') throw new Error('down'); return positioning ? { ...empty, state: 'uncertain', cameraView: 'clearTravel' } : empty; } },
+      './bridge': { getBridgeHealth: async () => ({ connected: true, printers: [{ id: 'p1', camera: true, canStart: true, canPosition: positioning }] }),
         capturePrinterImage: async () => ({ jpeg: Buffer.from('image'), hash: 'new', capturedAt: iso(time) }),
+        positionForCamera: async () => { moves++; assert.equal(patches.at(-1).camera_position, 'pending:previous:1'); return scenario === 'position-unknown' ? 'unknown' : 'accepted'; },
         dispatchPrint: async () => { assert.equal(reserved, true); dispatched++; if (scenario === 'ambiguous') throw new Error('timeout'); return 'accepted'; } },
     }, { process: { env: { PRINTER_AUTOMATION_LIVE_ENABLED: 'true' } } });
     const result = await runner.runAutomationTick();
+    assert.equal(moves, ['position', 'position-unknown'].includes(scenario) ? 1 : 0, scenario);
+    if (scenario === 'position') assert.ok(patches.some(p => p.camera_position === 'done:previous:1' && p.camera_settle_until));
+    if (['position-pending', 'position-unknown'].includes(scenario)) assert.ok(patches.some(p => p.mode === 'off' && p.phase === 'blocked'));
     if (scenario === 'observe') assert.equal(result[0].result, 'would-start');
     if (scenario === 'material-missing') assert.equal(result[0].result, 'material-unavailable');
     if (['material-changed', 'file-mismatch'].includes(scenario)) assert.equal(result[0].result, 'material-recheck-failed');
@@ -1132,4 +1139,21 @@ test('Telegram warning controls bind abort confirmation to the operator, message
   await call('pause', alert, 7, 'late-click', { message_id: 12, text: 'Warnung' });
   assert.equal(edits.at(-1).method, 'editMessageText');
   assert.match(edits.at(-1).text, /unbestätigt/);
+});
+
+test('A1 camera position needs fresh idle and either visible travel or clearance for this finished job', () => {
+  const a = { ...automation, mode: 'armed', phase: 'watching', remaining_runs: 2, revision: 3, last_run_id: 'test',
+    clearance_requested_at: iso(now - 900_000), clearance_check: 'checked:test:3' };
+  const p = { ...printer, model: 'A1 mini', finishedJobName: 'konglo-test' };
+  const v = { ...empty, state: 'uncertain', cameraView: 'limitedTravel' };
+  const allowed = (series = {}, machine = {}, verdict = {}) => decisions.needsCameraPosition(
+    { ...a, ...series }, { ...p, ...machine }, { ...v, ...verdict }, now);
+  assert.equal(allowed(), true);
+  assert.equal(allowed({ clearance_check: null }, {}, { cameraView: 'clearTravel' }), true);
+  for (const change of [{ mode: 'observe' }, { series_paused: true }, { remaining_runs: 0 }, { revision: 4 },
+    { clearance_requested_at: iso(now - 1_800_001) }, { clearance_check: null }]) assert.equal(allowed(change), false);
+  for (const change of [{ finishedJobName: 'other' }, { model: 'A1' }, { status: 'printing' }, { status: 'paused' },
+    { statusStale: true }]) assert.equal(allowed({}, change), false);
+  for (const change of [{ state: 'occupied' }, { state: 'empty' }, { platePresent: false }, { personOrHandVisible: true },
+    { cameraView: 'unsuitable' }]) assert.equal(allowed({}, {}, change), false);
 });

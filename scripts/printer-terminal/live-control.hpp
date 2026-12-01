@@ -34,3 +34,14 @@ inline bool canControlJob(const nlohmann::json &p, const std::string &key, const
     if (attr == p.end()) return !multiTool;
     return attr->is_number_integer() && ((attr->get<int>() >> 4) & 15) <= 1;
 }
+
+inline bool cameraMotionIdle(const nlohmann::json &p, const std::string &expectedJob) {
+    const auto state = controlField(p, "gcode_state");
+    const auto flag = p.find("home_flag");
+    return (state == "IDLE" || state == "FINISH") && controlField(p, "print_error") == "0"
+        && p.contains("hms") && p["hms"].is_array() && p["hms"].empty()
+        && flag != p.end() && flag->is_number_unsigned() && flag->get<unsigned long long>() <= 0xffffffffULL
+        && p.contains("nozzle_target_temper") && p["nozzle_target_temper"] == 0
+        && p.contains("bed_target_temper") && p["bed_target_temper"] == 0
+        && (expectedJob.empty() || (state == "FINISH" && controlField(p, "subtask_name") == expectedJob));
+}

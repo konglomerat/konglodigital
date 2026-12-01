@@ -14,6 +14,7 @@ export type BedVerdict = {
   fullBedVisible: boolean;
   platePresent: boolean;
   personOrHandVisible: boolean;
+  cameraView?: "clearTravel" | "limitedTravel" | "unsuitable";
   reason: string;
 };
 
@@ -54,6 +55,9 @@ export type Automation = {
   mode: "off" | "observe" | "armed";
   phase: "watching" | "awaiting_start" | "printing" | "blocked";
   series_paused?: boolean;
+  camera_settle_until?: string | null;
+  camera_position?: string | null;
+  clearance_requested_at?: string | null;
   clearance_check?: string | null;
   clearance_notice_revision?: number | null;
   remaining_runs: number;
@@ -83,7 +87,7 @@ export type AutomationRun = {
   created_at: string;
 };
 
-export type BridgePrinter = { id: string; camera: boolean; canStart: boolean; canControl?: boolean };
+export type BridgePrinter = { id: string; camera: boolean; canStart: boolean; canControl?: boolean; canPosition?: boolean };
 export type TemplateChoice = { id: string; name: string; model: string; plate: number; image: string; loopSupported: boolean };
 export type AutomationOverview = {
   monitor: Awaited<ReturnType<typeof import("./print-monitor").monitorSummary>> | null;
