@@ -18,6 +18,7 @@ import InternalNoteSection from "../../components/ui/InternalNoteSection";
 import ReceiptUploadSection from "../../components/ui/ReceiptUploadSection";
 import ReceiptsPageHeader from "../create/header";
 import ReceiptTagField from "../ReceiptTagField";
+import { RECEIPT_NUMBER_HINT } from "../receipt-number-hint";
 import {
   AutocompleteInput,
   type Suggestion,
@@ -326,7 +327,7 @@ export default function EinnahmePage() {
               />
               <Field
                 label="Belegnummer"
-                hint="Optional – wird automatisch vergeben wenn leer."
+                hint={RECEIPT_NUMBER_HINT}
                 error={errors.belegnummer?.message}
                 placeholder="z. B. EIN-2024-001"
                 {...register("belegnummer")}

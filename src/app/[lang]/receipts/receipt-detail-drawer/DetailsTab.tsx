@@ -15,6 +15,7 @@ import type { ReceiptFieldsPatch } from "@/lib/receipt-edit";
 import ReceiptTagField, {
   invalidateReceiptTagSuggestions,
 } from "../ReceiptTagField";
+import { RECEIPT_NUMBER_EDIT_HINT } from "../receipt-number-hint";
 
 import {
   OFFER_STATUS_LABELS,
@@ -209,6 +210,11 @@ function BelegSection({
           <Field
             label="Belegnummer"
             kind="mono"
+            hint={
+              full && (detail.type === "expense" || detail.type === "revenue")
+                ? RECEIPT_NUMBER_EDIT_HINT
+                : undefined
+            }
             value={draft.receiptNumber}
             disabled={!full}
             maxLength={64}

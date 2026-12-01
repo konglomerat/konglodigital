@@ -20,6 +20,7 @@ import InternalNoteSection from "../../components/ui/InternalNoteSection";
 import ReceiptUploadSection from "../../components/ui/ReceiptUploadSection";
 import ReceiptsPageHeader from "../create/header";
 import ReceiptTagField from "../ReceiptTagField";
+import { RECEIPT_NUMBER_HINT } from "../receipt-number-hint";
 import {
   associationName,
   bytesToBase64,
@@ -417,7 +418,7 @@ export default function AusgabePage() {
               />
               <Field
                 label="Belegnummer"
-                hint="Bitte möglichst die Nummer vom Beleg übernehmen. Nur wenn es keine gibt, leer lassen, dann wird sie automatisch vergeben."
+                hint={RECEIPT_NUMBER_HINT}
                 error={errors.belegnummer?.message}
                 placeholder="z. B. RE-2024-001"
                 {...register("belegnummer")}
