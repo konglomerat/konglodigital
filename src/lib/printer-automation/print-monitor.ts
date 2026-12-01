@@ -10,13 +10,15 @@ import { capturePrinterImage } from "./bridge";
 import { isFreshPrinterState, normalizePrinterModel } from "./decision";
 import { printerBedVisionModel } from "./vision";
 
+import { recordFinishedPrint, syncProductionHistory } from "./production-observer";
+
 const secondLookDelayMs = 15_000;
 const interval = 15 * 60_000;
 const directory = () => path.resolve(process.env.PRINTER_AUTOMATION_DATA_DIR || ".data/printer-automation", "druckueberwachung");
 const statePath = () => path.join(directory(), "status.json");
 type Check = { nativeFindings?: string[]; job: string; progress: number; incident: boolean; checkedAt: string; result: string };
-type ObservedPrint = { taskId?: string; localKey?: string; name?: string; active?: boolean };
-type State = { completionJobs?: Record<string, ObservedPrint>; nativeCheckedAt?: number; startedAt: number; printers: Record<string, Check>; active: number; completedAt?: string };
+type ObservedPrint = { startedAt?: string; taskId?: string; localKey?: string; name?: string; active?: boolean };
+type State = { pendingProduction?: Record<string, Parameters<typeof recordFinishedPrint>>; recordedProduction?: Record<string,string>; completionJobs?: Record<string, ObservedPrint>; nativeCheckedAt?: number; startedAt: number; printers: Record<string, Check>; active: number; completedAt?: string };
 export type WarningTarget = { printerId: string; jobKey: string; name: string };
 type Alert = { target?: WarningTarget; printerName?: string; jpeg?: string; caption: string };
 
@@ -121,11 +123,28 @@ async function observePrintJobs(printers: BambuPrinter[], state: State, now: num
   for (const p of printers) {
     if (!isFreshPrinterState(p, now)) continue;
     const prior = jobs[p.id];
-    if (p.status === "printing" || p.status === "paused") {
+    const terminated = ["FAILED","FAILURE","CANCELLED","CANCELED"].includes(p.rawStatus ?? "");
+    const completed = p.finishedJobId || p.finishedJobName !== undefined;
+    if (terminated || completed) {
+      const title = p.finishedJobName || p.jobName || (prior?.active ? prior.name : undefined);
+      const same = prior?.active && (!title || !prior.name || title === prior.name);
+      const task = p.finishedJobId || p.jobId || (same ? prior?.taskId : undefined);
+      const key = task ? "task:" + task : same ? prior?.localKey : undefined;
+      if (key && title) {
+        const receipt = JSON.stringify([p.id,key,terminated]);
+        if (state.recordedProduction?.[p.id] !== receipt) {
+          (state.pendingProduction ??= {})[receipt] ??= [p.id,key,task,title,same ? prior?.startedAt : undefined,p.statusObservedAt!,terminated];
+        }
+      }
+    }
+    if (!terminated && (p.status === "printing" || p.status === "paused" || ["PAUSE","PAUSED"].includes(p.rawStatus ?? ""))) {
       const taskId = p.jobId || (prior?.active && prior.name === p.jobName ? prior.taskId : undefined);
       if (taskId && taskId !== prior?.taskId) await registerPhoto(p, taskId, p.jobName);
       const localKey = taskId ? undefined : (prior?.active && prior.name === p.jobName && prior.localKey) || "local" + randomUUID();
-      jobs[p.id] = { active: true, taskId, localKey, name: p.jobName || (taskId === prior?.taskId ? prior?.name : undefined) };
+      const startSeconds = p.controlJobKey?.match(/^local:(\d+):/)?.[1];
+      const startedAt = startSeconds && Number(startSeconds) < 10_000_000_000
+        ? new Date(Number(startSeconds)*1000).toISOString() : prior?.active && prior.taskId===taskId && prior.localKey===localKey ? prior.startedAt : undefined;
+      jobs[p.id] = { active: true, taskId, localKey, startedAt, name: p.jobName || (taskId === prior?.taskId ? prior?.name : undefined) };
       continue;
     }
     if (p.finishedJobId || p.finishedJobName !== undefined) {
@@ -294,6 +313,14 @@ async function tick() {
       if (isFreshPrinterState(p, now) && p.status === "idle" && state.printers[p.id]) state.printers[p.id].incident = false;
     }
     await writeJson(statePath(), state);
+    for (const [receipt, args] of Object.entries(state.pendingProduction ?? {})) {
+      try {
+        await recordFinishedPrint(...args);
+        (state.recordedProduction ??= {})[args[0]] = receipt;
+        delete state.pendingProduction![receipt];
+      } catch { console.warn("Druckergebnis wartet auf Datenbank."); break; }
+    }
+    await syncProductionHistory(printers, now).catch(() => console.warn("Produktionshistorie vorübergehend nicht verfügbar."));
     await processCompletionPhotos(printers);
     const nativePrinters = printers.filter(p => usesNativeDetection(p.model));
     await Promise.all(nativePrinters.map(p => checkNativePrinter(p, state, now)));

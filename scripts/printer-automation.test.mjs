@@ -14,6 +14,7 @@ import sharp from 'sharp';
 
 function compile(file, mocks = {}, globals = {}, extraSource = '') {
   const exports = {};
+  if (file.endsWith('/print-monitor.ts')) mocks['./production-observer'] ??= { recordFinishedPrint: async () => {}, syncProductionHistory: async () => {} };
   const source = ts.transpileModule(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8') + extraSource, {
     fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;

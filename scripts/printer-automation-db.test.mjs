@@ -30,7 +30,7 @@ test('database enforces private storage, exclusive leases and exactly one durabl
     sql(readFileSync(new URL('../supabase/migrations/20261024150000_printer_automation.sql', import.meta.url), 'utf8'));
     sql(readFileSync(new URL('../supabase/migrations/20261024190000_printer_material.sql', import.meta.url), 'utf8'));
     sql(readFileSync(new URL('../supabase/migrations/20261130193000_printer_series_pause.sql', import.meta.url), 'utf8'));
-    for (const migration of ['20261130200000_printer_clearance_notice', '20261130203000_telegram_clearance_check']) {
+    for (const migration of ['20261130200000_printer_clearance_notice', '20261130203000_telegram_clearance_check','20261201150000_printer_production']) {
       sql(readFileSync(new URL(`../supabase/migrations/${migration}.sql`, import.meta.url), 'utf8'));
     }
     const user = '11111111-1111-1111-1111-111111111111';
@@ -74,6 +74,19 @@ test('database enforces private storage, exclusive leases and exactly one durabl
     const requestCheck = rev => sql(`select public.request_printer_clearance_check('${runA}',${rev})`);
     assert.equal(requestCheck(revision), 'f');
     sql(`update public.printer_automations set phase='watching'; update public.printer_automation_runs set state='completed'`);
+    const observe = (key, title, failed, start = 'now()') => sql(`select public.observe_printer_production('printer','task:${key}','${key}','${title}',${start},now(),${failed})`);
+    observe('1','konglo-'+runA,false);
+    observe('1','konglo-'+runA,false);
+    assert.equal(sql('select count(*) from printer_production'),'1');
+    assert.equal(sql('select count(*) from printer_production_stock'),'0');
+    sql(`update printer_production set outcome='good',items='[{"name":"Deckel","quantity":9}]',reviewed_at=now() where task_id='1' and outcome='pending'`);
+    observe('1','konglo-'+runA,false);
+    observe('2','konglo-'+runA,true,"now()+interval '1 day'");
+    assert.equal(sql("select count(*) from printer_production where outcome='failed' and machine_failed"),'1');
+    assert.equal(sql('select quantity from printer_production_stock'),'9');
+    sql(`update printer_production set items='[{"name":"Deckel","quantity":8}]' where task_id='1'`);
+    assert.equal(sql('select quantity from printer_production_stock'),'8');
+    assert.throws(()=>sql('set role authenticated; select * from printer_production_stock'));
     assert.equal(requestCheck(revision), 'f', 'paused series');
     assert.equal(pause(false), 't');
     assert.equal(requestCheck(99), 'f');

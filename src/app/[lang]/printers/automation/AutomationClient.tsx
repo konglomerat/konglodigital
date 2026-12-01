@@ -288,6 +288,7 @@ export default function AutomationClient() {
     <div className="flex flex-wrap items-center justify-between gap-3">
       <p className="text-sm text-muted-foreground">{overview ? `${overview.printers.filter(p => p.status === "printing").length} von ${overview.printers.length} Druckern drucken` : "Druckerstatus wird abgerufen …"}</p>
       <div className="flex flex-wrap gap-2">
+        <Button href="/printers/automation/produktion" size="small">Druckbilanz &amp; Bestand</Button>
         <Button href="/printers/automation/vorlagen" size="small">Druckvorlagen</Button>
         <Button onClick={refresh} loading={refreshing} size="small">Aktualisieren</Button>
         <Button kind="primary" size="small" loading={cameras.busy} disabled={!cameraIds.length}
