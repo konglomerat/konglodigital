@@ -2701,7 +2701,6 @@ export default function WerkbereichReceipts({
       <ReceiptDetailDrawer
         receiptId={selectedReceiptId}
         costCenterOptions={allCostCenters}
-        onCostCentersChanged={loadCostCenters}
         onClose={() => setSelectedReceiptId(null)}
         onSaved={() => {
           void loadReceipts(werkbereichCostCenterValues);

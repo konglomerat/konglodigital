@@ -4,7 +4,6 @@ export type CampaiCostCenterOption = {
 };
 
 type CampaiCostCenterEntry = CampaiCostCenterOption & {
-  number: number;
   bookable: boolean;
 };
 
@@ -169,7 +168,6 @@ const normalizeCostCenterEntry = (
 
   const label = normalizeDisplayName(name) ?? normalizedValue;
   return {
-    number: parsedNumber,
     value: String(parsedNumber),
     label,
     bookable: normalizeBookableFlag(item.bookable ?? item.isBookable),
@@ -231,75 +229,6 @@ export const fetchCampaiCostCenters = async (params?: {
   }
 
   return deduped;
-};
-
-export const addCampaiCostCenter = async (params: {
-  number: number;
-  label: string;
-  bookable?: boolean;
-}) => {
-  const apiKey = requiredEnv("CAMPAI_API_KEY");
-  const organizationId = requiredEnv("CAMPAI_ORGANIZATION_ID");
-  const mandateId = requiredEnv("CAMPAI_MANDATE_ID");
-  const number = Math.trunc(params.number);
-  const label = normalizeDisplayName(params.label.trim());
-
-  if (!Number.isFinite(number) || number <= 0) {
-    throw new Error("Werkbereich-Nummer muss eine positive Zahl sein.");
-  }
-
-  if (!label) {
-    throw new Error("Werkbereich-Name ist erforderlich.");
-  }
-
-  const existingEntries = await fetchCampaiCostCenterEntries();
-  if (existingEntries.some((entry) => entry.number === number)) {
-    throw new Error("Ein Werkbereich mit dieser Nummer existiert bereits.");
-  }
-
-  const response = await fetch(
-    `https://cloud.campai.com/api/${organizationId}/${mandateId}/finance/costCenters`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-API-Key": apiKey,
-      },
-      body: JSON.stringify({
-        costCenters: [
-          ...existingEntries.map((entry) => ({
-            number: entry.number,
-            label: entry.label,
-            bookable: entry.bookable,
-          })),
-          {
-            number,
-            label,
-            bookable: params.bookable ?? true,
-          },
-        ],
-      }),
-      cache: "no-store",
-    },
-  );
-
-  if (!response.ok) {
-    throw new Error(
-      `Campai API error: ${response.status} ${await response.text().catch(() => "")}`,
-    );
-  }
-
-  const costCenters = await fetchCampaiCostCenters({ includeNonBookable: true });
-  const createdCostCenter = costCenters.find((entry) => entry.value === String(number));
-
-  if (!createdCostCenter) {
-    throw new Error("Neuer Werkbereich wurde angelegt, konnte aber nicht geladen werden.");
-  }
-
-  return {
-    costCenter: createdCostCenter,
-    costCenters,
-  };
 };
 
 export const fetchCampaiCostCenter1Labels = async () => {

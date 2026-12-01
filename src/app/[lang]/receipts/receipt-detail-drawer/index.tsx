@@ -40,7 +40,6 @@ type ReceiptDetailDrawerProps = {
   receiptId: string | null;
   costCenterOptions: CostCenterOption[];
   onClose: () => void;
-  onCostCentersChanged?: () => Promise<void> | void;
   onSaved?: (receiptId: string) => void;
 };
 
@@ -82,7 +81,6 @@ function ReceiptPanel({
   receiptId,
   costCenterOptions,
   onClose,
-  onCostCentersChanged,
   onSaved,
 }: ReceiptDetailDrawerProps & { receiptId: string }) {
   const [detail, setDetail] = useState<ReceiptDetail | null>(null);
@@ -92,15 +90,12 @@ function ReceiptPanel({
   const [entered, setEntered] = useState(false);
   const [tab, setTab] = useState<Tab>("details");
   const [rateByCode, setRateByCode] = useState<Map<string, number> | null>(null);
-  const [localCostCenters, setLocalCostCenters] = useState(costCenterOptions);
   const dirtyKeys = useRef(new Set<string>());
 
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
   const [canceling, setCanceling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
-
-  useEffect(() => setLocalCostCenters(costCenterOptions), [costCenterOptions]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => setEntered(true));
@@ -205,14 +200,6 @@ function ReceiptPanel({
       if (data.receipt) setDetail(normalizeReceipt(data.receipt));
     },
     [receiptId],
-  );
-
-  const handleCostCenterCreated = useCallback(
-    (created: CostCenterOption, all: CostCenterOption[] | undefined) => {
-      setLocalCostCenters((current) => all ?? [...current, created]);
-      void Promise.resolve(onCostCentersChanged?.()).catch(() => undefined);
-    },
-    [onCostCentersChanged],
   );
 
   const handleCancelReceipt = async () => {
@@ -348,8 +335,7 @@ function ReceiptPanel({
                 <PositionsTab
                   detail={detail}
                   rateByCode={rateByCode}
-                  costCenterOptions={localCostCenters}
-                  onCostCenterCreated={handleCostCenterCreated}
+                  costCenterOptions={costCenterOptions}
                   patchReceipt={patchReceipt}
                   onDirtyChange={onDirtyChange}
                 />

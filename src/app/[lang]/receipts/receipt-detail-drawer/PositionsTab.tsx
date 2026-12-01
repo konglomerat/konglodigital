@@ -28,11 +28,6 @@ import {
 import { EditActions, TextLink } from "./ui";
 import type { PatchReceipt } from "./index";
 
-const CREATE_COST_CENTER_OPTION: CostCenterOption = {
-  value: "__create__",
-  label: "Neu anlegen",
-};
-
 type PositionDraft = {
   key: string;
   description: string;
@@ -105,10 +100,6 @@ type PositionsTabProps = {
   detail: ReceiptDetail;
   rateByCode: ReadonlyMap<string, number> | null;
   costCenterOptions: CostCenterOption[];
-  onCostCenterCreated: (
-    created: CostCenterOption,
-    all: CostCenterOption[] | undefined,
-  ) => void;
   patchReceipt: PatchReceipt;
   onDirtyChange: (key: string, dirty: boolean) => void;
 };
@@ -117,7 +108,6 @@ export default function PositionsTab({
   detail,
   rateByCode,
   costCenterOptions,
-  onCostCenterCreated,
   patchReceipt,
   onDirtyChange,
 }: PositionsTabProps) {
@@ -274,7 +264,6 @@ export default function PositionsTab({
                   full={full}
                   canRemove={full && drafts.length > 1}
                   costCenterOptions={costCenterOptions}
-                  onCostCenterCreated={onCostCenterCreated}
                   onChange={(patch) => update(draft.key, patch)}
                   onRemove={() => {
                     setDrafts((current) => current.filter((entry) => entry.key !== draft.key));
@@ -360,7 +349,6 @@ function PositionEditor({
   full,
   canRemove,
   costCenterOptions,
-  onCostCenterCreated,
   onChange,
   onRemove,
   onDone,
@@ -371,20 +359,14 @@ function PositionEditor({
   full: boolean;
   canRemove: boolean;
   costCenterOptions: CostCenterOption[];
-  onCostCenterCreated: PositionsTabProps["onCostCenterCreated"];
   onChange: (patch: Partial<PositionDraft>) => void;
   onRemove: () => void;
   onDone: () => void;
 }) {
-  const [creating, setCreating] = useState(false);
   const columns = isInvoice
     ? "grid-cols-[72px_72px_96px_minmax(0,1fr)_64px]"
     : "grid-cols-[112px_minmax(0,1fr)_64px]";
 
-  const selectOptions = useMemo(
-    () => [...costCenterOptions, CREATE_COST_CENTER_OPTION],
-    [costCenterOptions],
-  );
   const selected =
     draft.costCenter2 !== null
       ? (costCenterOptions.find((option) => option.value === String(draft.costCenter2)) ?? {
@@ -449,23 +431,16 @@ function PositionEditor({
           <span className="knglmrt-label text-foreground">Werkbereich</span>
           <ReactSelect<CostCenterOption>
             isClearable
-            options={selectOptions}
+            options={costCenterOptions}
             value={selected}
             menuPlacement="auto"
             onChange={(value) => {
-              if (value?.value === CREATE_COST_CENTER_OPTION.value) {
-                setCreating(true);
-                return;
-              }
               const next = value ? Number.parseInt(value.value, 10) : null;
               onChange({ costCenter2: next !== null && Number.isFinite(next) ? next : null });
-              setCreating(false);
             }}
             formatOptionLabel={(option, meta) =>
               meta.context === "value" ? (
                 <span title={`${option.value} ${option.label}`}>{option.label}</span>
-              ) : option.value === CREATE_COST_CENTER_OPTION.value ? (
-                <span className="font-bold text-foreground">{option.label}</span>
               ) : (
                 <span className="inline-flex items-baseline gap-2">
                   <span className="knglmrt-num text-muted-foreground">{option.value}</span>
@@ -490,17 +465,6 @@ function PositionEditor({
         />
       </div>
 
-      {creating ? (
-        <CreateCostCenter
-          onCancel={() => setCreating(false)}
-          onCreated={(created, all) => {
-            onCostCenterCreated(created, all);
-            onChange({ costCenter2: Number.parseInt(created.value, 10) });
-            setCreating(false);
-          }}
-        />
-      ) : null}
-
       <div className="mt-3 flex items-center justify-between gap-3">
         {canRemove ? (
           <TextLink onClick={onRemove}>Position entfernen</TextLink>
@@ -511,90 +475,6 @@ function PositionEditor({
           Fertig
         </Button>
       </div>
-    </div>
-  );
-}
-
-function CreateCostCenter({
-  onCancel,
-  onCreated,
-}: {
-  onCancel: () => void;
-  onCreated: (created: CostCenterOption, all: CostCenterOption[] | undefined) => void;
-}) {
-  const [number, setNumber] = useState("");
-  const [label, setLabel] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const submit = async () => {
-    const parsedNumber = Number.parseInt(number.trim(), 10);
-    if (!Number.isFinite(parsedNumber) || parsedNumber <= 0) {
-      setError("Bitte eine gültige Werkbereich-Nummer eingeben.");
-      return;
-    }
-    if (!label.trim()) {
-      setError("Bitte einen Namen für den Werkbereich eingeben.");
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    try {
-      const response = await fetch("/api/campai/cost-centers", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ number: parsedNumber, label: label.trim(), bookable: true }),
-      });
-      const data = (await response.json().catch(() => ({}))) as {
-        costCenter?: CostCenterOption;
-        costCenters?: CostCenterOption[];
-        error?: string;
-      };
-      if (!response.ok) {
-        throw new Error(data.error ?? "Werkbereich konnte nicht angelegt werden.");
-      }
-      onCreated(
-        data.costCenter ?? { value: String(parsedNumber), label: label.trim() },
-        data.costCenters,
-      );
-    } catch (createError) {
-      setError(
-        createError instanceof Error
-          ? createError.message
-          : "Werkbereich konnte nicht angelegt werden.",
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <div className="mt-3 bg-card p-3 knglmrt-border">
-      <p className="m-0 mb-2 knglmrt-label text-foreground">Neuen Werkbereich anlegen</p>
-      <div className="grid grid-cols-[110px_minmax(0,1fr)] gap-2">
-        <Field
-          kind="mono"
-          inputMode="numeric"
-          placeholder="Nummer"
-          aria-label="Nummer"
-          value={number}
-          onChange={(event) => setNumber(event.target.value.replace(/\D/g, ""))}
-        />
-        <Field
-          placeholder="Name"
-          aria-label="Name"
-          maxLength={32}
-          value={label}
-          onChange={(event) => setLabel(event.target.value)}
-        />
-      </div>
-      {error ? <p className="mt-2 text-destructive">{error}</p> : null}
-      <EditActions
-        onCancel={onCancel}
-        onApply={() => void submit()}
-        applying={saving}
-        applyLabel="Anlegen"
-      />
     </div>
   );
 }

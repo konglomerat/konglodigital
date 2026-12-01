@@ -164,13 +164,11 @@ export function EditActions({
   onApply,
   applying,
   applyDisabled,
-  applyLabel = "Übernehmen",
 }: {
   onCancel: () => void;
   onApply: () => void;
   applying?: boolean;
   applyDisabled?: boolean;
-  applyLabel?: string;
 }) {
   return (
     <div className="mt-3 flex justify-end gap-2">
@@ -184,7 +182,7 @@ export function EditActions({
         loading={applying}
         disabled={applyDisabled}
       >
-        {applyLabel}
+        Übernehmen
       </Button>
     </div>
   );
