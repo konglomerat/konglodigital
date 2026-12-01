@@ -58,7 +58,7 @@ export default async function ShopWaitlistPage() {
       <SubPageTitle
         ressort="shop"
         title="Warteliste"
-        subTitle="Wer auf welches Produkt wartet. Steht das Produkt im CMS auf „Verfügbar“ (mit Preis), geht „Alle benachrichtigen“: Jede Person bekommt genau eine Mail."
+        subTitle="Wer auf welches Produkt wartet. Sobald ein Produkt bestellbar ist, bekommt jede Person automatisch eine Mail: nach dem Speichern im CMS meist sofort, sonst spätestens bei der stündlichen Prüfung."
       />
       {entries ? (
         <WaitlistClient groups={groups} />

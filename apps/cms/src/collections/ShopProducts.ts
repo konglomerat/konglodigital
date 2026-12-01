@@ -2,6 +2,7 @@ import type { Access, CollectionConfig } from 'payload'
 
 import { authenticated } from '../access/authenticated'
 import { slugField } from '@/fields/slug'
+import { requestWaitlistCheck } from '../hooks/requestWaitlistCheck'
 
 // Produkte für den Shop unter /shop der Konglo-App. Bestellungen, Zahlungen
 // und Warteliste leben in Supabase; hier stehen nur Inhalt, Preis und Status.
@@ -26,9 +27,10 @@ export const ShopProducts: CollectionConfig = {
     useAsTitle: 'title',
     defaultColumns: ['title', 'category', 'status', 'price', 'published'],
     description:
-      'Produkte im Shop (Schwibbögen, Merch). „Bald erhältlich“ zeigt statt des Warenkorbs die Warteliste. Wer auf der Warteliste steht, benachrichtigt die Verwaltung unter Shop → Warteliste.',
+      'Produkte im Shop (Schwibbögen, Merch). „Bald erhältlich“ zeigt statt des Warenkorbs die Warteliste. Achtung: Sobald ein Produkt sichtbar, „Verfügbar“, mit Preis und auf Lager ist, bekommen alle auf der Warteliste automatisch eine Mail.',
   },
   defaultSort: 'sortOrder',
+  hooks: { afterChange: [requestWaitlistCheck] },
   fields: [
     {
       type: 'tabs',

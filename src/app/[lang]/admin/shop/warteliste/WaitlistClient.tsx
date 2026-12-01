@@ -93,7 +93,7 @@ function GroupCard({ group }: Readonly<{ group: WaitlistGroup }>) {
       </p>
       {!group.purchasable && !group.missing ? (
         <p className="m-0 text-muted-foreground">
-          Zum Benachrichtigen im CMS Status „Verfügbar“ und einen Preis setzen.
+          Die Mails gehen raus, sobald das Produkt im CMS „Verfügbar“ ist und Preis und Bestand stimmen.
         </p>
       ) : null}
       {result ? <p className="m-0">{result}</p> : null}

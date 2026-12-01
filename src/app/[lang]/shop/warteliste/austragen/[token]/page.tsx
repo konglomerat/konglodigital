@@ -1,4 +1,4 @@
-// Austragen-Link aus der Warteliste-Mail. Löscht den Eintrag beim Öffnen —
+// Austragen-Link der Warteliste (steht derzeit in keiner Mail). Löscht den Eintrag beim Öffnen —
 // ein zweiter Klick findet nichts mehr und sagt das auch.
 import type { Metadata } from "next";
 

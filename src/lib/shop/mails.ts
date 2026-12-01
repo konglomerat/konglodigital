@@ -110,7 +110,6 @@ export const mailWaitlistAvailable = (
   entry: ShopWaitlistEntry,
   product: ShopProduct,
   productUrl: string,
-  unsubscribeUrl: string,
 ) =>
   send(
     entry.email,
@@ -119,8 +118,6 @@ export const mailWaitlistAvailable = (
       "Hallo,",
       `du hattest dich für „${product.title}“ auf die Warteliste gesetzt${entry.variants.length ? ` (${entry.variants.join(", ")})` : ""}. Jetzt ist es da${product.priceCents ? ` – für ${formatEuro(product.priceCents)}` : ""}.`,
       `Hier geht's zum Shop: ${productUrl}`,
-      "Das war die einzige Mail, die du von der Warteliste bekommst.",
-      `Falls du doch nichts mehr hören willst: ${unsubscribeUrl}`,
       "Viele Grüße\ndie vielen Gesichter des Konglomerat e.V.",
     ].join("\n\n"),
   );

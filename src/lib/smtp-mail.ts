@@ -59,6 +59,16 @@ const getSmtpConfiguration = (): SmtpConfiguration => {
   };
 };
 
+/** Ist der Mailversand eingerichtet? Prüft nur die Einstellungen. */
+export const isSmtpConfigured = () => {
+  try {
+    getSmtpConfiguration();
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export const sendSmtpMail = async ({
   to,
   subject,

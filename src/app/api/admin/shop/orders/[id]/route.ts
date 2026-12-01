@@ -7,6 +7,7 @@ import { mailPaymentReceived, mailReadyForPickup } from "@/lib/shop/mails";
 import { orderUrl, syncOrderToCampai } from "@/lib/shop/orders";
 import { getOrder, historyEntry, updateOrder } from "@/lib/shop/store";
 import type { ShopOrder } from "@/lib/shop/types";
+import { requestWaitlistCheck } from "@/lib/shop/waitlist";
 
 import { authorizeShop } from "../../auth";
 
@@ -95,20 +96,24 @@ export const POST = async (
             { history: historyEntry("Abgeholt", auth.actor), onlyIfStatus: ["paid", "ready"] },
           ),
         );
-      case "cancel":
+      case "cancel": {
+        const cancelled = await updateOrder(
+          order.id,
+          { status: "cancelled" },
+          {
+            history: historyEntry("Storniert", auth.actor),
+            onlyIfStatus: ["awaiting_payment", "paid", "ready", "expired"],
+          },
+        );
+        // Der frei gewordene Bestand kann ein Produkt wieder bestellbar machen.
+        requestWaitlistCheck();
         return done(
-          await updateOrder(
-            order.id,
-            { status: "cancelled" },
-            {
-              history: historyEntry("Storniert", auth.actor),
-              onlyIfStatus: ["awaiting_payment", "paid", "ready", "expired"],
-            },
-          ),
+          cancelled,
           order.campai.invoiceId
             ? "Storniert. Die Campai-Rechnung (und ggf. eine Erstattung) bitte in Campai stornieren."
             : "Storniert.",
         );
+      }
       case "retry-campai": {
         const synced = await syncOrderToCampai(order);
         return done(synced, synced.lastError ? `Campai: ${synced.lastError}` : "Campai ist auf dem Stand.");

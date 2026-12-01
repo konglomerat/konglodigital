@@ -1,12 +1,13 @@
 // Warteliste für Produkte, die (noch) nicht erhältlich sind. Öffentlich,
 // ohne Double-Opt-in: gespeichert wird nur die Adresse für genau eine
-// Benachrichtigung, und jede Mail trägt einen Austragen-Link.
+// Benachrichtigung.
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 import { isValidEmail } from "@/lib/shop/format";
 import { loadShopProductsFresh } from "@/lib/shop/products";
 import { upsertWaitlistEntry } from "@/lib/shop/store";
+import { isPurchasable } from "@/lib/shop/types";
 
 export const dynamic = "force-dynamic";
 
@@ -45,6 +46,10 @@ export const POST = async (request: NextRequest) => {
     return fail(503, "Gerade klemmt es bei uns. Bitte versuche es gleich noch einmal.");
   }
   if (!product) return fail(404, "Das Produkt gibt es nicht mehr.");
+  // Sonst ginge nach jedem Eintragen gleich wieder eine Mail raus.
+  if (isPurchasable(product)) {
+    return fail(409, "Das Produkt ist jetzt erhältlich. Lade die Seite neu, um es zu bestellen.");
+  }
 
   const allowed = new Set(product.variants.map((variant) => variant.label));
   const variants = Array.isArray(body.variants)

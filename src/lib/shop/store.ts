@@ -299,11 +299,41 @@ export const listPendingWaitlistForProduct = async (productId: string) => {
   return (data ?? []).map((row) => mapWaitlist(row as Record<string, unknown>));
 };
 
-export const markWaitlistNotified = async (id: string) => {
+/** Produkt-IDs, auf die noch jemand wartet. */
+export const listPendingWaitlistProductIds = async () => {
+  const { data, error } = await createSupabaseAdminClient()
+    .from(WAITLIST)
+    .select("product_id")
+    .is("notified_at", null);
+  if (error) throw error;
+  return new Set((data ?? []).map((row) => String(row.product_id)));
+};
+
+/**
+ * Reserviert einen Eintrag vor dem Versand. Nur wer ihn noch offen vorfindet,
+ * bekommt den Zeitstempel zurück; sonst null (schon benachrichtigt, gerade in
+ * Arbeit oder ausgetragen). So geht auch bei zwei Servern nur eine Mail raus.
+ */
+export const claimWaitlistEntry = async (id: string) => {
+  const claimedAt = new Date().toISOString();
+  const { data, error } = await createSupabaseAdminClient()
+    .from(WAITLIST)
+    .update({ notified_at: claimedAt, updated_at: claimedAt })
+    .eq("id", id)
+    .is("notified_at", null)
+    .select("id")
+    .maybeSingle();
+  if (error) throw error;
+  return data ? claimedAt : null;
+};
+
+/** Gibt eine Reservierung nach fehlgeschlagenem Versand wieder frei. */
+export const releaseWaitlistEntry = async (id: string, claimedAt: string) => {
   const { error } = await createSupabaseAdminClient()
     .from(WAITLIST)
-    .update({ notified_at: new Date().toISOString(), updated_at: new Date().toISOString() })
-    .eq("id", id);
+    .update({ notified_at: null, updated_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("notified_at", claimedAt);
   if (error) throw error;
 };
 

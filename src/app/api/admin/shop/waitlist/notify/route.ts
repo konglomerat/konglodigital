@@ -1,13 +1,12 @@
-// „Alle benachrichtigen“: schreibt jeder Person auf der Warteliste eines
-// Produkts genau eine Mail, sobald es erhältlich ist.
+// „Alle benachrichtigen“: verschickt die Wartelisten-Mails eines Produkts
+// sofort, statt auf den automatischen Versand zu warten (lib/shop/waitlist).
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
-import { mailWaitlistAvailable } from "@/lib/shop/mails";
-import { siteUrl } from "@/lib/shop/orders";
 import { loadShopProductsFresh } from "@/lib/shop/products";
-import { listPendingWaitlistForProduct, markWaitlistNotified } from "@/lib/shop/store";
 import { isPurchasable } from "@/lib/shop/types";
+import { notifyWaitlist } from "@/lib/shop/waitlist";
+import { isSmtpConfigured } from "@/lib/smtp-mail";
 
 import { authorizeShop } from "../../auth";
 
@@ -37,24 +36,12 @@ export const POST = async (request: NextRequest) => {
     );
   }
 
-  const entries = await listPendingWaitlistForProduct(product.id);
-  const productUrl = `${siteUrl()}/shop/${product.slug}`;
-  let sent = 0;
-  let failed = 0;
-  for (const entry of entries) {
-    try {
-      await mailWaitlistAvailable(
-        entry,
-        product,
-        productUrl,
-        `${siteUrl()}/shop/warteliste/austragen/${entry.unsubscribeToken}`,
-      );
-      await markWaitlistNotified(entry.id);
-      sent += 1;
-    } catch (error) {
-      failed += 1;
-      console.error(`[shop] Warteliste-Mail an ${entry.id} fehlgeschlagen`, error);
-    }
+  if (!isSmtpConfigured()) {
+    return NextResponse.json<ShopWaitlistNotifyResponse>(
+      { ok: false, error: "Der Mailversand ist hier nicht eingerichtet (SMTP-Einstellungen fehlen)." },
+      { status: 503 },
+    );
   }
-  return NextResponse.json<ShopWaitlistNotifyResponse>({ ok: true, sent, failed });
+
+  return NextResponse.json<ShopWaitlistNotifyResponse>({ ok: true, ...(await notifyWaitlist(product)) });
 };
