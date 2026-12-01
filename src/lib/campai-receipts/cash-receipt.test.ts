@@ -11,11 +11,16 @@ vi.mock("@/lib/access/server", () => ({
   })),
 }));
 vi.mock("@/lib/campai-debtors", () => ({
-  validateDebtorAddressForAmount: vi.fn(),
+  validateDebtorAddressForAmount: vi.fn(async () => ({ ok: true })),
 }));
 vi.mock("./notes", () => ({ writeReceiptNotes: vi.fn() }));
 
 import { handleCashReceipt } from "./cash-receipt";
+import {
+  TRANSFER_CREDITOR_ACCOUNT,
+  TRANSFER_DEBTOR_ACCOUNT,
+  TRANSFER_SETTLEMENT_ACCOUNT,
+} from "./transfer";
 
 const FILE_ID = "3f0c8f0e-58a5-4c1c-9d0e-0a6d3c5b7a11";
 const UPLOAD_URL = "https://storage.example.test/upload";
@@ -115,5 +120,100 @@ describe("handleCashReceipt mit Eigenbeleg", () => {
     expect((await response.json()).uploadWarning).toBeTruthy();
     expect(bookings).toHaveLength(1);
     expect(bookings[0]).not.toHaveProperty("receiptFileId");
+  });
+});
+
+describe("handleCashReceipt mit Umbuchung", () => {
+  let calls: { path: string; body: Record<string, unknown> }[];
+  let pay: () => Response;
+
+  const bookTransfer = (
+    direction: "expense" | "revenue",
+    overrides: Record<string, unknown> = {},
+  ) =>
+    handleCashReceipt(
+      {
+        json: async () => ({
+          description: "Overhead",
+          transactionDate: "2026-11-30",
+          counterpartyAccount:
+            direction === "expense"
+              ? TRANSFER_CREDITOR_ACCOUNT
+              : TRANSFER_DEBTOR_ACCOUNT,
+          counterpartyName: "Konglomerat",
+          transferAmount: "95,00",
+          positionAccount: TRANSFER_SETTLEMENT_ACCOUNT,
+          costCenter2: direction === "expense" ? "57" : "50",
+          transferCostCenter2: direction === "expense" ? "50" : "57",
+          ...overrides,
+        }),
+      } as unknown as NextRequest,
+      direction,
+    );
+
+  const payments = () =>
+    calls.filter(({ path }) => path.endsWith("/payments"));
+
+  beforeEach(() => {
+    calls = [];
+    pay = () => Response.json({ paymentId: "payment-1" });
+    vi.stubEnv("CAMPAI_API_KEY", "test");
+    vi.stubEnv("CAMPAI_ORGANIZATION_ID", "org");
+    vi.stubEnv("CAMPAI_MANDATE_ID", "mandate");
+    vi.stubEnv("CAMPAI_ACCOUNT", "63000");
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const path = new URL(url).pathname.replace("/api/org/mandate", "");
+      calls.push({ path, body: JSON.parse(String(init?.body)) });
+      return path.endsWith("/payments")
+        ? pay()
+        : Response.json({ _id: "receipt-1" });
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it.each(["expense", "revenue"] as const)(
+    "bucht auf 13720 und bezahlt mit dem Transitkonto 13700: %s",
+    async (direction) => {
+      expect((await bookTransfer(direction)).status).toBe(200);
+      expect(calls).toHaveLength(2);
+      expect(calls[0].path).toBe(`/receipts/${direction}`);
+      expect(calls[0].body.positions).toMatchObject([{ account: 13720 }]);
+      expect(calls[1]).toEqual({
+        path: "/finance/receipts/receipt-1/payments",
+        body: { amount: 9500, account: 13700, date: "2026-11-30" },
+      });
+    },
+  );
+
+  it.each([
+    ["Campai lehnt ab", () => new Response("nein", { status: 403 })],
+    [
+      "Netzwerkfehler",
+      () => {
+        throw new Error("offline");
+      },
+    ],
+  ])("warnt nur, wenn die Zahlung scheitert: %s", async (_, failingPay) => {
+    pay = failingPay;
+    const response = await bookTransfer("expense");
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      id: "receipt-1",
+      uploadWarning: expect.stringContaining("nicht als bezahlt markiert"),
+    });
+  });
+
+  it("bezahlt normale Belege nicht", async () => {
+    await bookTransfer("expense", {
+      positionAccount: undefined,
+      transferCostCenter2: undefined,
+    });
+    expect(calls).toHaveLength(1);
+    expect(payments()).toHaveLength(0);
   });
 });

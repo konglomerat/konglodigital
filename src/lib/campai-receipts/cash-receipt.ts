@@ -22,8 +22,9 @@ import {
   parsePositiveInt,
   toIsoDate,
 } from "./parsers";
+import { payTransferReceipt } from "./payments";
 import { MAX_RECEIPT_TAGS, parseReceiptTags } from "./tags";
-import { canBookCashReceipt } from "./transfer";
+import { canBookCashReceipt, isTransferReceipt } from "./transfer";
 
 export type CashReceiptDirection = "expense" | "revenue";
 
@@ -344,7 +345,23 @@ export const handleCashReceipt = async (
         })
       : "Beleg erstellt, aber Campai hat keine Receipt-ID zurückgegeben – Notiz konnte nicht angelegt werden.";
 
-    const warnings = [upload.uploadWarning, noteWarning].filter(Boolean);
+    const paymentWarning =
+      receiptId &&
+      receipt.transferCostCenter2 !== null &&
+      isTransferReceipt({ ...receipt, direction })
+        ? await payTransferReceipt({
+            config,
+            receiptId,
+            amount: receipt.amount,
+            date: receipt.receiptDate,
+          })
+        : undefined;
+
+    const warnings = [
+      upload.uploadWarning,
+      noteWarning,
+      paymentWarning,
+    ].filter(Boolean);
 
     return NextResponse.json({
       id: receiptId,

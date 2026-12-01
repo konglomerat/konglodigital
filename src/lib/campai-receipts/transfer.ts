@@ -1,12 +1,18 @@
 // Vereinsinterne Umbuchungen: eine Ausgabe beim Sender und eine Einnahme beim
-// Empfänger, beide über das Verrechnungskonto. Rein und ohne
+// Empfänger, beide über „Geldtransit“. Rein und ohne
 // Server-Abhängigkeit — Formular und API teilen sich das.
 import {
   type AllowedCostCenters,
   isCostCenterAllowed,
 } from "@/lib/buchhaltung-werkbereiche";
 
-export const TRANSFER_SETTLEMENT_ACCOUNT = 14980;
+/**
+ * Positionskonto „Geldtransit (BH)“. Das frühere 14980 ist in Campai nicht
+ * bebuchbar; die EÜR braucht hier ein bebuchbares Konto.
+ */
+export const TRANSFER_SETTLEMENT_ACCOUNT = 13720;
+/** Campais Transitkonto für Zahlungen (`settings.transitAccount`). */
+export const TRANSFER_PAYMENT_ACCOUNT = 13700;
 export const TRANSFER_CREDITOR_ACCOUNT = 700015;
 export const TRANSFER_DEBTOR_ACCOUNT = 100513;
 
@@ -19,7 +25,7 @@ type CashReceiptCostCenters = {
   transferCostCenter2: number | null;
 };
 
-const isTransferReceipt = ({
+export const isTransferReceipt = ({
   direction,
   counterpartyAccount,
   positionAccount,
