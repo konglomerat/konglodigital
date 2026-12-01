@@ -114,6 +114,7 @@ export const POST = async (request: NextRequest) => {
       taxCode,
       costCenter1: COST_CENTER1,
       costCenter2: Number.parseInt(costCenter2, 10),
+      dimensions: [],
     };
 
     // Ohne `finance/` im Pfad — anders als die übrigen Buchhaltungs-Endpunkte.

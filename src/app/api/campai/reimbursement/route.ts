@@ -230,6 +230,7 @@ export const POST = async (request: NextRequest) => {
 					description: (positionDescription || betreff).slice(0, 140),
 					costCenter1: 9,
 					costCenter2: positionCostCenter2,
+					dimensions: [],
 				};
 			})
 			.filter((position): position is NonNullable<typeof position> =>

@@ -9,11 +9,11 @@ const NOW = Date.parse("2026-10-22T12:00:00.000Z");
 
 const campaiEvent = (bookingRestriction: string, maxAttendees: number | null = null) => ({
   _id: "6ad9eb60659dc991a41563e1",
+  visibility: { audience: "everyone", listing: "own", booking: "audience" },
   info: { title: "CNC Workshop 1: CAD" },
   settings: { maxAttendees },
   statistics: { confirmed: 0, pending: 0, offered: 0 },
   offer: {
-    mode: "public",
     bookingRestriction,
     rates: [{ id: "normal", name: "Normal", standard: true, charge: { price: { price: 4500 } } }],
     paymentMethods: { sepaCreditTransfer: {} },
@@ -48,7 +48,10 @@ describe("Termin offen („Bestätigung erforderlich“)", () => {
 
   it("nimmt bei geschützten Terminen keine Buchung an", () => {
     const raw = campaiEvent("bookIntoWaitlist", 6);
-    const event = normalizeCampaiEvent({ ...raw, offer: { ...raw.offer, mode: "protected" } }, NOW);
+    const event = normalizeCampaiEvent(
+      { ...raw, visibility: { ...raw.visibility, booking: "staff" } },
+      NOW,
+    );
     expect(event.published).toBe(false);
     expect(event.bookingOpen).toBe(false);
     expect(() => buildCampaiBookingPayload(event, input)).toThrow(/geschlossen/);

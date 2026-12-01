@@ -220,6 +220,7 @@ export const createCampaiInvoiceForVolkshausBooking = async (
         unit: "",
         costCenter1,
         costCenter2,
+        dimensions: [],
         taxCode,
       },
     ],

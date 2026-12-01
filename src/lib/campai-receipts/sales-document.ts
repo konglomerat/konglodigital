@@ -366,6 +366,7 @@ export const prepareSalesDocument = async ({
             : "",
         costCenter1: defaultCostCenter1,
         costCenter2: positionCostCenter2,
+        dimensions: [],
         taxCode: normalizeTaxCode(position.taxCode, taxCodeByRate),
       };
     })

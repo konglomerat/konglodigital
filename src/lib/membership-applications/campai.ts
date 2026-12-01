@@ -19,9 +19,11 @@
 // - Eine Nachricht mit mehr als 3 Anhängen wird ohne Fehler verworfen.
 import "server-only";
 
+import { buildCampaiMessage, CAMPAI_SEND_MESSAGE_PATH } from "@/lib/campai-messages";
 import { normalizePhone } from "@/lib/campai-registration";
 import { loadCampaiConfig } from "@/lib/campai-receipts/config";
 
+import { TEMPLATE_SUBJECTS } from "./config";
 import type { ApplicationData, ApplicationInvoice } from "./types";
 
 /** Zusatzfelder am Mitglied, an denen der Preis des Jahresbeitrags hängt. */
@@ -560,56 +562,45 @@ export const completeInvoice = async (invoiceId: string, email: string) => {
 type Attachment = { fileName: string; resource: string };
 
 /**
- * Freie Nachricht an einen Kontakt — wie „Nachricht senden" in Campai. Campai
- * nimmt den Text als Klartext (HTML käme als Quelltext an), Absätze sind
- * Leerzeilen. Antworten landen im Campai-Posteingang.
+ * Freie Nachricht an einen Kontakt — wie „Nachricht senden" in Campai.
+ * Absätze sind Leerzeilen. Antworten landen im Campai-Posteingang.
  */
 export const sendTextMessage = async (contactId: string, subject: string, body: string) => {
-  await mandate("crm/contacts/sendMessage", {
-    body: {
-      email: {
-        subject: { de: subject, en: subject },
-        message: { de: body, en: body },
-        // Leer wie in der Oberfläche — siehe sendTemplateMessage.
-        replyTo: "",
-        sendToAlternativeCommunications: false,
-        attachments: [],
-      },
-      letter: null,
-      recipients: {
-        selection: { ids: [contactId], selectedCount: 1, isAllSelected: false },
-      },
-    },
+  await mandate(CAMPAI_SEND_MESSAGE_PATH, {
+    body: buildCampaiMessage({ contactId, subject, text: body }),
   });
 };
 
-/**
- * Schickt eine gestaltete Campai-Vorlage an einen Kontakt — wie „Nachricht
- * senden" in Campai. Angehängt wird nur `attachments` (die Rechnung); was an
- * der Vorlage hängt, bleibt weg — Satzung und Beitragsordnung sind schon im
- * Antrag verlinkt.
- */
-/**
- * Die Vorlage als HTML, wie Campais Vorschau sie zeigt — Platzhalter
- * (Vorname usw.) bleiben markiert stehen.
- */
+// Vorlagen liegen seit dem Update vom 2026-12-01 bei der Organisation
+// (`templates`, Recht „Vorlagen – Lesen“) und haben keinen Betreff mehr.
+const templatePath = (templateId: string) =>
+  `https://cloud.campai.com/api/${loadCampaiConfig().organizationId}/templates/${encodeURIComponent(templateId)}`;
+
+const templateSubject = (templateId: string) => {
+  const subject = TEMPLATE_SUBJECTS[templateId];
+  if (!subject) throw new CampaiError(`Für Vorlage ${templateId} fehlt der Betreff.`);
+  return subject;
+};
+
+/** Die veröffentlichte Vorlage als HTML, wie Campais Vorschau sie zeigt. */
 export const previewTemplate = async (templateId: string) => {
-  const template = record(
-    await mandate(`crm/messageTemplates/${encodeURIComponent(templateId)}`),
-  );
-  if (!template?.templateContents) {
-    throw new CampaiError(`Vorlage ${templateId} ist leer oder fehlt.`);
-  }
+  const subject = templateSubject(templateId);
   const preview = record(
-    await mandate(`crm/messageTemplates/${encodeURIComponent(templateId)}/preview`, {
-      body: { templateContents: template.templateContents, type: "email" },
+    await request(`${templatePath(templateId)}/preview/email`, {
+      // `design: null` nimmt die gespeicherte Gestaltung.
+      body: { design: null, draft: false, language: "de" },
     }),
   );
   const html = text(preview?.document);
   if (!html) throw new CampaiError("Campai hat keine Vorschau geliefert.");
-  return { subject: text(record(template.email)?.subject), html };
+  return { subject, html };
 };
 
+/**
+ * Schickt eine gestaltete Campai-Vorlage an einen Kontakt. Angehängt wird nur
+ * `attachments` (die Rechnung); was an der Vorlage hängt, bleibt weg — Satzung
+ * und Beitragsordnung sind schon im Antrag verlinkt.
+ */
 export const sendTemplateMessage = async (
   contactId: string,
   templateId: string,
@@ -618,31 +609,26 @@ export const sendTemplateMessage = async (
   if (attachments.length > MAX_ATTACHMENTS) {
     throw new CampaiError(`Campai verschickt höchstens ${MAX_ATTACHMENTS} Anhänge.`);
   }
-  const template = record(
-    await mandate(`crm/messageTemplates/${encodeURIComponent(templateId)}`),
+  const subject = templateSubject(templateId);
+  // Der Kontakttyp bestimmt, welche Platzhalter Campai füllt.
+  const template = record(await request(templatePath(templateId)));
+  // Kopiert die Gestaltung samt Bildern für genau diese Nachricht.
+  const copy = record(
+    await mandate("crm/mailings/messages/template/copy", {
+      body: { templateId, channel: "email" },
+    }),
   );
-  const subject = text(record(template?.email)?.subject);
-  if (!template?.templateContents || !subject) {
+  if (!template || !copy?.design) {
     throw new CampaiError(`Vorlage ${templateId} ist leer oder fehlt.`);
   }
 
-  await mandate("crm/contacts/sendMessage", {
-    body: {
-      expressaTemplateContents: template.templateContents,
-      email: {
-        subject: { de: subject, en: subject },
-        message: { de: "", en: "" },
-        // Leer wie in Campais Oberfläche. Mit der eigenen Posteingangsadresse
-        // (office@portal…) antwortet Campai 200 und verwirft die Mail still.
-        replyTo: "",
-        sendToAlternativeCommunications: false,
-        attachments,
-      },
-      letter: null,
-      // Wie Campais Oberfläche bei einem einzelnen Kontakt.
-      recipients: {
-        selection: { ids: [contactId], selectedCount: 1, isAllSelected: false },
-      },
-    },
+  await mandate(CAMPAI_SEND_MESSAGE_PATH, {
+    body: buildCampaiMessage({
+      contactId,
+      subject,
+      templateContents: copy.design,
+      contactType: text(template.contactType) || null,
+      attachments,
+    }),
   });
 };

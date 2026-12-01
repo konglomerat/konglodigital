@@ -345,6 +345,7 @@ export const POST = async (request: NextRequest) => {
         unit: "",
         costCenter1: positionCostCenter,
         costCenter2: null,
+        dimensions: [],
         taxCode: normalizeTaxCode(position.taxCode, taxCodeByRate),
       };
     })

@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 import { canAnywhere } from "@/lib/access/access";
 import { forbiddenResponse, loadUserAccess } from "@/lib/access/server";
 import { createSupabaseRouteClient } from "@/lib/supabase/route";
+import { type CampaiBankDetails, readCampaiBankDetails } from "@/lib/campai-bank-details";
 
 type BankConnectionOption = {
   value: string;
@@ -21,8 +22,7 @@ type CashAccountListResponse = {
     name?: string;
     account?: number;
     ownerName?: string;
-    iban?: string;
-    bic?: string;
+    bankDetails?: CampaiBankDetails;
     bankName?: string;
     archivedAt?: string | null;
     source?: string;
@@ -37,8 +37,7 @@ type CashAccountResponse = {
   name?: string;
   account?: number;
   ownerName?: string;
-  iban?: string;
-  bic?: string;
+  bankDetails?: CampaiBankDetails;
   bankName?: string;
   archivedAt?: string | null;
   source?: string;
@@ -81,6 +80,7 @@ const toOption = (
   }
 
   const name = normalizeText(item.name);
+  const { iban, bic } = readCampaiBankDetails(item);
   const label = name || `Konto ${item._id}`;
 
   return {
@@ -90,8 +90,8 @@ const toOption = (
       typeof item.account === "number" && Number.isFinite(item.account)
         ? String(item.account)
         : undefined,
-    iban: normalizeText(item.iban) ?? undefined,
-    bic: normalizeText(item.bic) ?? undefined,
+    iban: iban || undefined,
+    bic: bic || undefined,
     bankName: normalizeText(item.bankName) ?? undefined,
   };
 };

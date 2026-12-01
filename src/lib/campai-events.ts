@@ -52,8 +52,16 @@ type CampaiRefundPolicy = {
   priceModifier?: { value?: number; type?: string } | null;
 };
 
+/** Wer den Termin sieht, wo er gelistet ist und wer ihn bucht. */
+type CampaiVisibility = {
+  audience?: string;
+  listing?: string;
+  booking?: string;
+} | null;
+
 type CampaiEvent = {
   _id: string;
+  visibility?: CampaiVisibility;
   statistics?: Record<string, number | undefined> | null;
   series?: { id?: string; total?: number } | null;
   info?: {
@@ -72,7 +80,6 @@ type CampaiEvent = {
     minAttendees?: { count?: number } | null;
   } | null;
   offer?: {
-    mode?: string;
     attendeeMode?: string;
     availability?: { from?: string | null; to?: string | null } | null;
     rates?: CampaiRate[];
@@ -96,6 +103,17 @@ type CampaiAddress = {
   city?: string;
   addressLine?: string;
 };
+
+// Seit dem Update vom 2026-12-01 ersetzt `visibility` das alte `offer.mode`:
+// „public“ wurde zu everyone/own/audience, „protected“ zu everyone/own/staff.
+// Geschützte Termine erscheinen als Vorschau, sind aber nicht buchbar. Nach
+// Sichtbarkeit filtern kann die Campai-Liste nicht mehr.
+const isPubliclyListed = ({ visibility }: CampaiEvent) =>
+  visibility?.audience === "everyone" &&
+  (visibility.listing === "own" || visibility.listing === "discover");
+
+const isPubliclyBookable = (event: CampaiEvent) =>
+  isPubliclyListed(event) && event.visibility?.booking === "audience";
 
 const requiredEnv = (name: string) => {
   const value = process.env[name]?.trim();
@@ -248,7 +266,7 @@ export const normalizeCampaiEvent = (
   const opensAt = availabilityFrom ? Date.parse(availabilityFrom) : null;
   const closesAt = availabilityTo ? Date.parse(availabilityTo) : null;
   const bookingOpen =
-    offer.mode === "public" &&
+    isPubliclyBookable(event) &&
     !event.cancelation &&
     event.period?.status !== "canceled" &&
     (opensAt === null || opensAt <= now) &&
@@ -296,7 +314,7 @@ export const normalizeCampaiEvent = (
     free,
     seatsThreshold: offer.displaySettings?.seatsAvailableThreshold ?? 10,
     waitlistEnabled: offer.bookingRestriction === "bookIntoWaitlist",
-    published: offer.mode === "public",
+    published: isPubliclyBookable(event),
     dateOpen: offer.bookingRestriction === "requireConfirmation",
     bookingOpen,
     bookingOpensAt: opensAt !== null && opensAt > now ? availabilityFrom : null,
@@ -337,8 +355,6 @@ export const normalizeCampaiEvent = (
 // Lesen
 // ------------------------------------------------------------------
 
-const VISIBLE_OFFER_MODES = ["public", "protected"];
-
 const LIST_PAGE_SIZE = 100;
 const LIST_MAX_PAGES = 5;
 
@@ -353,8 +369,6 @@ const fetchUpcomingEvents = async (): Promise<WorkshopEvent[]> => {
       {
         fromDate,
         canceled: false,
-        // Geschützte Termine erscheinen als Vorschau (nicht buchbar).
-        offerModes: VISIBLE_OFFER_MODES,
         sort: { "period.from": "asc" },
         limit: LIST_PAGE_SIZE,
         offset: page * LIST_PAGE_SIZE,
@@ -369,6 +383,7 @@ const fetchUpcomingEvents = async (): Promise<WorkshopEvent[]> => {
   }
 
   return events
+    .filter(isPubliclyListed)
     .map((event) => normalizeCampaiEvent(event, now))
     .filter((event) => event.start && Date.parse(event.start) > now)
     .sort(compareWorkshops);
@@ -377,7 +392,7 @@ const fetchUpcomingEvents = async (): Promise<WorkshopEvent[]> => {
 /** Alle kommenden öffentlichen und geschützten Termine, eine Minute zwischengespeichert. */
 export const listUpcomingWorkshops = unstable_cache(
   fetchUpcomingEvents,
-  ["campai-events-upcoming-v2"],
+  ["campai-events-upcoming-v3"],
   { revalidate: 60, tags: ["campai-events"] },
 );
 
@@ -390,7 +405,7 @@ export const getWorkshop = async (eventId: string) => {
       undefined,
       { timeoutMs: READ_TIMEOUT_MS },
     );
-    if (!event?._id || !VISIBLE_OFFER_MODES.includes(event.offer?.mode ?? "")) {
+    if (!event?._id || !isPubliclyListed(event)) {
       return null;
     }
     return normalizeCampaiEvent(event);

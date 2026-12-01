@@ -8,6 +8,7 @@
 // etwas ab, macht ein erneuter Aufruf dort weiter, statt doppelt anzulegen.
 import "server-only";
 
+import { type CampaiBankDetails, readCampaiBankDetails } from "@/lib/campai-bank-details";
 import { mergeCampaiTags } from "@/lib/campai-booking-tags";
 import {
   loadCampaiConfig,
@@ -56,8 +57,7 @@ type CampaiCashAccount = {
   _id: string;
   name?: string | null;
   account?: number | null;
-  iban?: string | null;
-  bic?: string | null;
+  bankDetails?: CampaiBankDetails;
   ownerName?: string | null;
   bankName?: string | null;
   archivedAt?: string | null;
@@ -109,11 +109,12 @@ const formatIban = (iban: string) => iban.replace(/\s+/g, "").replace(/(.{4})/g,
 export const loadShopBankDetails = async (): Promise<ShopBankDetails | null> => {
   try {
     const account = await findCashAccount(VORKASSE_ACCOUNT_PATTERN, "Aufbau");
-    if (!account.iban) return null;
+    const { iban, bic } = readCampaiBankDetails(account);
+    if (!iban) return null;
     return {
       holder: account.ownerName?.trim() || "Konglomerat e.V.",
-      iban: formatIban(account.iban),
-      bic: account.bic?.trim() ?? "",
+      iban: formatIban(iban),
+      bic,
       bankName: account.bankName?.trim() ?? "",
     };
   } catch (error) {
@@ -271,6 +272,7 @@ export const ensureShopInvoice = async (order: ShopOrder): Promise<ShopOrder> =>
       unit: "",
       costCenter1,
       costCenter2: item.costCenter2 ?? DEFAULT_COST_CENTER2.schwibboegen,
+      dimensions: [],
       taxCode,
     })),
     tags: mergeCampaiTags(["API", "Shop"]),

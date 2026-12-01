@@ -209,6 +209,7 @@ const buildPayload = (
         description: receipt.positionDescription,
         costCenter1: receipt.costCenter1,
         costCenter2: receipt.costCenter2,
+        dimensions: [],
         taxCode: null,
       },
     ],

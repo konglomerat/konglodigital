@@ -47,6 +47,7 @@ type PositionDraft = {
   taxCode: string | null;
   discount: number | null;
   details: string | null;
+  dimensions: ReceiptPositionDetail["dimensions"];
 };
 
 let draftKeyCounter = 0;
@@ -66,6 +67,7 @@ const draftFromPosition = (position: ReceiptPositionDetail): PositionDraft => ({
   taxCode: position.taxCode,
   discount: position.discount,
   details: position.details,
+  dimensions: position.dimensions,
 });
 
 const parseQuantity = (value: string): number | null => {
@@ -175,6 +177,7 @@ export default function PositionsTab({
       taxCode: template?.taxCode ?? null,
       discount: 0,
       details: "",
+      dimensions: template?.dimensions ?? [],
     };
     setDrafts((current) => [...current, created]);
     setExpanded(created.key);
@@ -217,6 +220,7 @@ export default function PositionsTab({
             costCenter2: draft.costCenter2,
             account: draft.account,
             taxCode: draft.taxCode,
+            dimensions: draft.dimensions,
             ...(isInvoice
               ? {
                   quantity: parseQuantity(draft.quantity),

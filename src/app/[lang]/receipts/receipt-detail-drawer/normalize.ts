@@ -3,6 +3,8 @@ import {
   isEditableReceiptType,
   isReceiptFullyEditable,
   parseReceiptNote,
+  type PositionDimension,
+  readDimensions,
 } from "@/lib/receipt-edit";
 
 export type CostCenterOption = {
@@ -22,6 +24,7 @@ export type ReceiptPositionDetail = {
   unit: string | null;
   unitAmount: number | null;
   discount: number | null;
+  dimensions: PositionDimension[];
 };
 
 export type ReceiptNoteDetail = {
@@ -217,6 +220,7 @@ export const normalizeReceipt = (raw: Record<string, unknown>): ReceiptDetail =>
         unit: toStringOrNull(position.unit),
         unitAmount: toNumberOrNull(position.unitAmount),
         discount: toNumberOrNull(position.discount),
+        dimensions: readDimensions(position.dimensions),
       })),
     isCashLinked,
     hasPayments: paymentsRaw.length > 0,

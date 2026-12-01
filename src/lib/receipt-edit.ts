@@ -114,6 +114,18 @@ export type ReceiptFieldsPatch = {
   isNet?: boolean;
 };
 
+/** Auswertungsdimension einer Position; Campai verlangt die Liste, auch leer. */
+export type PositionDimension = { dimensionId: string; optionKey: string };
+
+export const readDimensions = (value: unknown): PositionDimension[] =>
+  Array.isArray(value)
+    ? value.flatMap((entry) =>
+        typeof entry?.dimensionId === "string" && typeof entry?.optionKey === "string"
+          ? [{ dimensionId: entry.dimensionId, optionKey: entry.optionKey }]
+          : [],
+      )
+    : [];
+
 export type PositionPatch = {
   description?: string | null;
   costCenter1?: number | null;
@@ -126,6 +138,7 @@ export type PositionPatch = {
   unitAmount?: number | null;
   discount?: number | null;
   details?: string | null;
+  dimensions?: PositionDimension[];
 };
 
 export type ReceiptPatchBody = {
@@ -210,8 +223,8 @@ export const UPDATE_FIELD_WHITELIST: Record<EditableReceiptType, string[]> = {
 };
 
 export const POSITION_FIELD_WHITELIST: Record<EditableReceiptType, string[]> = {
-  expense: ["account", "amount", "description", "costCenter1", "costCenter2", "taxCode"],
-  revenue: ["account", "amount", "description", "costCenter1", "costCenter2", "taxCode"],
+  expense: ["account", "amount", "description", "costCenter1", "costCenter2", "dimensions", "taxCode"],
+  revenue: ["account", "amount", "description", "costCenter1", "costCenter2", "dimensions", "taxCode"],
   invoice: [
     "unitAmount",
     "discount",
@@ -222,6 +235,7 @@ export const POSITION_FIELD_WHITELIST: Record<EditableReceiptType, string[]> = {
     "unit",
     "costCenter1",
     "costCenter2",
+    "dimensions",
     "taxCode",
   ],
 };
@@ -317,11 +331,14 @@ export const buildReceiptUpdatePayload = (params: {
     }
     const positions: Array<Record<string, unknown>> = [];
     for (const [index, position] of sourcePositions.entries()) {
-      const sanitized = pickFields(position, positionWhitelist);
+      const sanitized: Record<string, unknown> = {
+        ...pickFields(position, positionWhitelist),
+        dimensions: readDimensions(position.dimensions),
+      };
       const patch = patches[index];
       if (patch) {
         for (const key of Object.keys(patch) as Array<keyof PositionPatch>) {
-          if (key === "description" || key === "costCenter2") continue;
+          if (key === "description" || key === "costCenter2" || key === "dimensions") continue;
           // Unveränderte Werte mitzuschicken ist erlaubt.
           if ((patch[key] ?? null) !== ((position[key] as unknown) ?? null)) {
             return { ok: false, error: PAID_ERROR };
@@ -366,13 +383,21 @@ export const buildReceiptUpdatePayload = (params: {
     payload.isNet = Boolean(fields.isNet);
   }
 
-  let positions = sourcePositions.map((position) => pickFields(position, positionWhitelist));
+  let positions = sourcePositions.map(
+    (position): Record<string, unknown> => ({
+      ...pickFields(position, positionWhitelist),
+      dimensions: readDimensions(position.dimensions),
+    }),
+  );
   if (Array.isArray(body.positions)) {
     if (body.positions.length === 0) {
       return { ok: false, error: "Ein Beleg braucht mindestens eine Position." };
     }
     const knownAccounts = new Set(sourcePositions.map((p) => p.account));
     const knownTaxCodes = new Set(sourcePositions.map((p) => p.taxCode ?? null));
+    const knownDimensions = new Set(
+      sourcePositions.map((p) => JSON.stringify(readDimensions(p.dimensions))),
+    );
     const next: Array<Record<string, unknown>> = [];
     for (const [index, patch] of body.positions.entries()) {
       const label = `Position ${index + 1}`;
@@ -382,7 +407,12 @@ export const buildReceiptUpdatePayload = (params: {
       if (!knownTaxCodes.has(patch.taxCode ?? null)) {
         return { ok: false, error: `${label}: Steuerschlüssel kann hier nicht geändert werden.` };
       }
+      const dimensions = readDimensions(patch.dimensions);
+      if (dimensions.length > 0 && !knownDimensions.has(JSON.stringify(dimensions))) {
+        return { ok: false, error: `${label}: Dimensionen können hier nicht geändert werden.` };
+      }
       const position: Record<string, unknown> = {
+        dimensions,
         account: patch.account,
         taxCode: patch.taxCode ?? null,
         description: typeof patch.description === "string" ? patch.description.slice(0, 200) : "",

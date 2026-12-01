@@ -19,6 +19,7 @@
 //
 // Die Zugangskarte selbst (die Plastikkarte) stellt der Verein von Hand aus.
 // Beantragt wird sie als Wiedervorlage am Kontakt — Campais Todo.
+import { type CampaiBankDetails, readCampaiBankDetails } from "@/lib/campai-bank-details";
 import type {
   CampaiAccessTariff,
   CampaiBookablePlan,
@@ -137,8 +138,7 @@ type RawNote = {
 type RawCashAccount = {
   _id?: string;
   ownerName?: string | null;
-  iban?: string | null;
-  bic?: string | null;
+  bankDetails?: CampaiBankDetails;
   bankName?: string | null;
 };
 
@@ -335,12 +335,14 @@ const fetchBankDetails = async (
   const account = payload?.cashAccounts?.find(
     (entry) => entry._id === cashAccountId,
   );
-  if (!account?.iban) return null;
+  if (!account) return null;
+  const { iban, bic } = readCampaiBankDetails(account);
+  if (!iban) return null;
 
   return {
     recipient: account.ownerName?.trim() || "Konglomerat e.V.",
-    iban: account.iban.replace(/\s+/g, ""),
-    bic: account.bic?.trim() ?? "",
+    iban: iban.replace(/\s+/g, ""),
+    bic,
     bankName: account.bankName?.trim() ?? "",
   };
 };

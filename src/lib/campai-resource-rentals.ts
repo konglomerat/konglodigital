@@ -301,6 +301,7 @@ const buildDefaultCampaiOfferSettings = () => {
       requirePhone: false,
       showDiscountCode: false,
       showRefundPolicies: true,
+      requireRefundPoliciesConsent: false,
       membershipNumberLabel: "",
     },
     form: {
@@ -721,7 +722,7 @@ const syncCampaiOffer = async (
     refundPolicies: Array.isArray(offer.refundPolicies) ? offer.refundPolicies : [],
     refundText: typeof offer.refundText === "string" ? offer.refundText : "",
     formSettings: isRecord(offer.formSettings)
-      ? offer.formSettings
+      ? { ...defaultOfferSettings.formSettings, ...offer.formSettings }
       : defaultOfferSettings.formSettings,
     availability: isRecord(offer.availability) ? offer.availability : null,
     availabilityHours: isRecord(offer.availabilityHours)
@@ -1091,9 +1092,11 @@ const ensureCampaiRate = async (resource: ResourceSyncRecord) => {
           isNet: false,
           price: 0,
           taxCode: optionalEnv("CAMPAI_TAX_CODE_0"),
+          taxRate: null,
           account,
           costCenter1,
           costCenter2: null,
+          dimensions: [],
         },
         punchCard: null,
       },
@@ -1234,9 +1237,12 @@ export const syncResourceToCampai = async (
       !replacedResource ? resource.campai_offer_id ?? null : null,
     );
     await fetchCampaiJson(`/booking/resources/${upsertResult.resourceId}/offer`, {
-      mode: "public",
       offerId,
       useCustomRates: true,
+    });
+    // Entspricht dem früheren `mode: "public"`.
+    await fetchCampaiJson(`/booking/resources/${upsertResult.resourceId}/visibility`, {
+      visibility: { audience: "everyone", listing: "own", booking: "audience" },
     });
 
     nextResource.campai_offer_id = offerId;

@@ -119,7 +119,6 @@ type RawCommunication = {
   phone?: string;
   mobilePhone?: string;
   mailing?: boolean;
-  mailingTags?: string[];
   mailingUnsubscriptions?: unknown[];
 };
 
@@ -468,7 +467,6 @@ export const updateCampaiContactProfile = async (
       phone: patch.phone ?? communication.phone ?? "",
       mobilePhone: patch.mobilePhone ?? communication.mobilePhone ?? "",
       mailing: communication.mailing ?? true,
-      mailingTags: communication.mailingTags ?? [],
       mailingUnsubscriptions: communication.mailingUnsubscriptions ?? [],
     };
   }

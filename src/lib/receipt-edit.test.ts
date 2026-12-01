@@ -103,6 +103,21 @@ describe("buildReceiptUpdatePayload", () => {
     }
   });
 
+  it("keeps existing dimensions, sends an empty list otherwise and rejects unknown ones", () => {
+    const dimensions = [{ dimensionId: "6ad9eb60659dc991a41563e1", optionKey: "a" }];
+    const tagged = { ...expense, positions: [{ ...expense.positions[0], dimensions }] };
+    const build = (receipt: typeof expense, fullyEditable: boolean, positions?: object[]) =>
+      buildReceiptUpdatePayload({ receipt, body: { positions }, fullyEditable, rateByCode });
+
+    for (const fullyEditable of [true, false]) {
+      expect(build(tagged, fullyEditable)).toMatchObject({ positions: [{ dimensions }] });
+      expect(build(expense, fullyEditable)).toMatchObject({ positions: [{ dimensions: [] }] });
+    }
+    const patch = { account: 4900, taxCode: "VS19", amount: 100, costCenter1: 3 };
+    expect(build(tagged, true, [{ ...patch, dimensions }])).toMatchObject({ positions: [{ dimensions }] });
+    expect(build(expense, true, [{ ...patch, dimensions }]).ok).toBe(false);
+  });
+
   it("rebuilds positions and recalculates the gross total on unpaid receipts", () => {
     const result = buildReceiptUpdatePayload({
       receipt: expense,

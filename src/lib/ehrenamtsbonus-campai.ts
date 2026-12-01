@@ -8,6 +8,7 @@
 // wie es gelesen wurde (wie beim Tarifwechsel in campai-tariff-change.ts).
 import "server-only";
 
+import { buildCampaiMessage, CAMPAI_SEND_MESSAGE_PATH } from "@/lib/campai-messages";
 import { loadCampaiConfig } from "@/lib/campai-receipts/config";
 
 import {
@@ -217,8 +218,7 @@ export const unpauseAboForBonus = async (
 
 // --- Nachrichten ------------------------------------------------------------
 //
-// Campai nimmt den Text einer freien Nachricht als Klartext: HTML käme als
-// Quelltext an (live gesehen 2026-10-30). Absätze daher als Leerzeilen.
+// Absätze sind Leerzeilen, siehe campai-messages.ts.
 
 const formatDay = (isoDate: string) => {
   const [year, month, day] = isoDate.split("-");
@@ -236,20 +236,10 @@ export const sendMemberMessage = async (
   subject: string,
   body: string,
 ) => {
-  await campai("crm/contacts/sendMessage", {
-    email: {
-      subject: { de: subject, en: subject },
-      message: { de: body, en: body },
-      // Leer wie in Campais Oberfläche — siehe membership-applications/campai.ts.
-      replyTo: "",
-      sendToAlternativeCommunications: false,
-      attachments: [],
-    },
-    letter: null,
-    recipients: {
-      selection: { ids: [contactId], selectedCount: 1, isAllSelected: false },
-    },
-  });
+  await campai(
+    CAMPAI_SEND_MESSAGE_PATH,
+    buildCampaiMessage({ contactId, subject, text: body }),
+  );
 };
 
 /** Pausiert der Bonus ein Abo? Dann gilt der Hinweis zum Dauerauftrag. */
