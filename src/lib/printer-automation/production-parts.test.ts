@@ -21,3 +21,17 @@ it("counts printable instances on the selected plate and separates different par
   ).toBeNull();
   expect(checkedParts([{ name: "A", quantity: 1.5 }])).toBeNull();
 });
+
+it("reads the exact plate's slicer bounding boxes if its XML has no objects", () => {
+  const zip = zipSync({
+    "Metadata/plate_2.json": strToU8(JSON.stringify({ bbox_objects: [{ name: "A" }, { name: "A" }] })),
+  });
+  expect(plateParts(zip, 2, "Deckel")).toEqual([{ name: "Deckel", quantity: 2 }]);
+  expect(plateParts(zip, 1, "Deckel")).toEqual([]);
+});
+
+it("excludes individual objects skipped during the print", async () => {
+  const { countPlateObjects } = await import("./production-parts");
+  expect(countPlateObjects([{name:"Cover",identify_id:"123"},{name:"Cover",identify_id:"133"}],
+    "Deckel",new Set(["133"]))).toEqual([{name:"Deckel",quantity:1}]);
+});

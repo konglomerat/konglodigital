@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Button from "@/components/knglmrt/Button";
 import { displayJobName } from "@/lib/printer-automation/presentation";
@@ -19,6 +19,8 @@ type Row = {
   finished_at: string;
   time_is_start: boolean;
   items: PartQuantity[];
+  plate_items: PartQuantity[] | null;
+  plate_checked_at: string | null;
 };
 type Report = {
   rows: Row[];
@@ -38,34 +40,48 @@ function Review({ row, onSaved }: { row: Row; onSaved: () => void }) {
   const [busy, setBusy] = useState(false);
   const [parts, setParts] = useState<PartQuantity[]>([]);
   const [message, setMessage] = useState("");
-  const inspect = async () => {
-    setBusy(true);
+  const container = useRef<HTMLDivElement>(null);
+  const recentAttempt = row.plate_checked_at && Date.now() - Date.parse(row.plate_checked_at) < 60 * 60_000;
+  const [suggested, setSuggested] = useState<PartQuantity[] | null>(
+    row.plate_items ?? (recentAttempt ? [] : null),
+  );
+  useEffect(() => {
+    if (suggested !== null || row.items.length || !container.current) return;
+    const controller = new AbortController();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        automationApi<{ parts: PartQuantity[] }>("/production?id=" + row.id, { signal: controller.signal })
+          .then((result) => {
+            if (!controller.signal.aborted) setSuggested(result.parts);
+          })
+          .catch(() => {
+            if (!controller.signal.aborted) setSuggested([]);
+          });
+      },
+      { rootMargin: "250px" },
+    );
+    observer.observe(container.current);
+    return () => {
+      controller.abort();
+      observer.disconnect();
+    };
+  }, [row.id, row.items.length, suggested]);
+  const inspect = () => {
+    const initial = row.items.length ? row.items : suggested;
+    setParts(initial?.length ? initial : [{ name: displayJobName(row.title), quantity: 0 }]);
     setMessage("");
-    try {
-      if (row.items.length) setParts(row.items);
-      else {
-        const result = await automationApi<{ parts: PartQuantity[]; name: string }>(
-          "/production?id=" + row.id,
-        );
-        setParts(result.parts.length ? result.parts : [{ name: result.name, quantity: 0 }]);
-        if (!result.parts.length)
-          setMessage("Keine Stückliste in der Druckdatei verfügbar. Bitte Teile zählen.");
-      }
-      setEditing(true);
-    } catch {
-      setMessage("Stückliste konnte nicht geladen werden. Bitte erneut versuchen.");
-    } finally {
-      setBusy(false);
-    }
+    setEditing(true);
   };
-  const submit = async (outcome: Result) => {
+  const submit = async (outcome: Result, quantities: PartQuantity[] = parts) => {
     setBusy(true);
     setMessage("");
     try {
       await automationApi("/production", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: row.id, outcome, items: parts, revision: row.reviewed_at }),
+        body: JSON.stringify({ id: row.id, outcome, items: quantities, revision: row.reviewed_at }),
       });
       setEditing(false);
       onSaved();
@@ -76,7 +92,16 @@ function Review({ row, onSaved }: { row: Row; onSaved: () => void }) {
     }
   };
   return (
-    <div className="mt-2">
+    <div ref={container} className="mt-2">
+      {row.outcome === "pending" && !editing && (
+        <p className="mb-2 text-sm" role="status">
+          {suggested === null
+            ? "Stückzahl wird ermittelt …"
+            : suggested.length
+              ? suggested.map((p) => p.quantity + " × " + p.name).join(" · ")
+              : "Für diese Platte ist keine eindeutige Stückzahl verfügbar."}
+        </p>
+      )}
       {editing && (
         <fieldset disabled={busy} className="mb-2 space-y-2">
           {parts.map((p, i) => (
@@ -134,9 +159,25 @@ function Review({ row, onSaved }: { row: Row; onSaved: () => void }) {
             </Button>
           </>
         ) : (
-          <Button size="small" disabled={busy} onClick={inspect}>
-            {row.outcome === "pending" ? "Gelungen · Stückzahl prüfen" : "Bewertung ändern"}
-          </Button>
+          <>
+            {row.outcome === "pending" && !!suggested?.length && (
+              <Button kind="primary" size="small" disabled={busy} onClick={() => submit("good", suggested)}>
+                Gelungen · {suggested.reduce((n, p) => n + p.quantity, 0)} Stück buchen
+              </Button>
+            )}
+            <Button
+              size="small"
+              kind="quiet"
+              disabled={busy || (row.outcome === "pending" && suggested === null)}
+              onClick={inspect}
+            >
+              {row.outcome !== "pending"
+                ? "Bewertung ändern"
+                : suggested?.length
+                  ? "Stückzahl anpassen"
+                  : "Stückzahl eingeben"}
+            </Button>
+          </>
         )}
         {(row.outcome === "pending" || (editing && row.outcome === "good")) && (
           <Button size="small" kind="danger-secondary" disabled={busy} onClick={() => submit("failed")}>

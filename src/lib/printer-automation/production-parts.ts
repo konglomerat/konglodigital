@@ -12,8 +12,11 @@ export function partTitle(name: string) {
 
 export function plateParts(bytes: Uint8Array, plate: number, title: string): PartQuantity[] {
   const file = "Metadata/slice_info.config";
-  const xml = unzipSync(bytes, { filter: (e) => e.name === file && e.originalSize <= 1024 * 1024 })[file];
-  if (!xml) return [];
+  const bboxFile = `Metadata/plate_${plate}.json`;
+  const files = unzipSync(bytes, {
+    filter: (e) => (e.name === file || e.name === bboxFile) && e.originalSize <= 1024 * 1024,
+  });
+  const xml = files[file];
   const parser = new XMLParser({
     ignoreAttributes: false,
     attributeNamePrefix: "",
@@ -24,15 +27,28 @@ export function plateParts(bytes: Uint8Array, plate: number, title: string): Par
     metadata?: { key: string; value: string }[];
     object?: { name?: string; skipped?: string; identify_id?: string }[];
   };
-  const plates: Plate[] = parser.parse(strFromU8(xml)).config?.plate ?? [];
+  const plates: Plate[] = xml ? parser.parse(strFromU8(xml)).config?.plate ?? [] : [];
   const matches = plates.filter(
     (p) => p.metadata?.some((m) => m.key === "index" && m.value === String(plate)),
   );
-  if (matches.length !== 1) return [];
+  if (matches.length > 1) return [];
+  const objects = matches[0]?.object;
+  if (objects?.length) return countPlateObjects(objects, title);
+  if (!files[bboxFile]) return [];
+  const boxes = JSON.parse(strFromU8(files[bboxFile])).bbox_objects;
+  return Array.isArray(boxes) ? countPlateObjects(boxes, title) : [];
+}
+
+export function countPlateObjects(
+  objects: { name?: string; skipped?: string; identify_id?: string }[],
+  title: string,
+  excluded: Set<string> = new Set(),
+): PartQuantity[] {
   const counts = new Map<string, number>();
-  for (const object of matches[0].object ?? []) {
+  for (const object of objects) {
+    if (excluded.has(String(object.identify_id))) continue;
     if (object.skipped === "true" || object.skipped === "1") continue;
-    const name = object.name?.trim();
+    const name = typeof object?.name === "string" ? object.name.trim() : "";
     if (!name || (object.skipped && !["false", "0"].includes(object.skipped))) return [];
     counts.set(name, (counts.get(name) ?? 0) + 1);
   }

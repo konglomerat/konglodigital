@@ -1,16 +1,15 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { fetchHistoryPrintArchive, fetchPrinterMetadataCached } from "@/lib/bambu-cloud";
+import { fetchPrinterMetadataCached } from "@/lib/bambu-cloud";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { adminAutomationRequest, AutomationError } from "@/lib/printer-automation/auth";
-import { checkedParts, partTitle, plateParts } from "@/lib/printer-automation/production-parts";
-import { storedBytes, storedTemplate } from "@/lib/printer-automation/template-choice";
+import { checkedParts, partTitle } from "@/lib/printer-automation/production-parts";
+import { layoutFields, productionLayout } from "@/lib/printer-automation/production-layout";
 import { readLimitedBody } from "@/lib/printer-automation/templates";
-import { MAX_TEMPLATE_BYTES } from "@/lib/printer-automation/types";
 
 export const runtime = "nodejs";
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const fields =
-  "id,printer_id,title,outcome,machine_failed,template_id,finished_at,time_is_start,reviewed_at,items";
+  "id,printer_id,title,outcome,machine_failed,template_id,finished_at,time_is_start,reviewed_at,items,plate_items,plate_checked_at";
 
 export const GET = (request: NextRequest) =>
   adminAutomationRequest(request, async () => {
@@ -21,28 +20,12 @@ export const GET = (request: NextRequest) =>
       if (!uuid.test(id)) throw new AutomationError("Ungültiger Druck.");
       const { data: row, error } = await db
         .from("printer_production")
-        .select("title,template_id,task_id,printer_id")
+        .select(layoutFields)
         .eq("id", id)
         .maybeSingle();
       if (error) throw error;
       if (!row) throw new AutomationError("Druck nicht gefunden.", 404);
-      let parts: ReturnType<typeof plateParts> = [];
-      try {
-        if (row.template_id) {
-          const template = await storedTemplate(row.template_id);
-          parts = plateParts(await storedBytes(template), template.plate, template.name);
-        } else if (row.task_id) {
-          const archive = await fetchHistoryPrintArchive(row.printer_id, row.task_id);
-          if (archive)
-            parts = plateParts(
-              await readLimitedBody(archive.body, MAX_TEMPLATE_BYTES),
-              archive.plate,
-              row.title,
-            );
-        }
-      } catch {
-        /* The operator can count the physical parts when the slice is unavailable. */
-      }
+      const parts = await productionLayout(row);
       return NextResponse.json({ parts, name: partTitle(row.title) });
     }
     const filter = params.get("filter") || "pending";

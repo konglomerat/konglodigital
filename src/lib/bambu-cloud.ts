@@ -50,6 +50,7 @@ type TaskEntry = {
   weight?: number;
   mode?: string;
   plateIndex?: number;
+  skipObjects?: unknown;
   useAms?: boolean;
   amsMapping?: number[];
   cover?: string;
@@ -1074,7 +1075,7 @@ type HistoryProfile = {
   profile_id?: string | number;
   model_id?: string;
   url?: string;
-  context?: { plates?: { index: number; gcode?: { url?: string; name?: string } }[] };
+  context?: { plates?: { index: number; objects?: { name: string; identify_id: string }[]; skipped_objects?: unknown; gcode?: { url?: string; name?: string } }[] };
 };
 
 // Only follow file links supplied by the authenticated profile. Never send the account token to object storage.
@@ -1090,7 +1091,7 @@ function historyArchiveUrl(raw?: string) {
   return allowed && url.pathname.toLowerCase().endsWith(".3mf") ? url : null;
 }
 
-export async function fetchHistoryPrintArchive(printerId: string, taskId: string) {
+export async function fetchHistoryPlateLayout(printerId: string, taskId: string) {
   const task = await fetchBoundHistoryTask(printerId, taskId);
   if (!task?.modelId || !/^\d+$/.test(String(task.profileId))) return null;
   const profile = await requestJsonAuthenticated<HistoryProfile>(
@@ -1098,12 +1099,26 @@ export async function fetchHistoryPrintArchive(printerId: string, taskId: string
   );
   if (String(profile.profile_id) !== String(task.profileId) || profile.model_id !== task.modelId) return null;
   const job = toPrinterHistoryJob(task);
-  const plate = profile.context?.plates?.find(item => item.index === job.plate);
+  const plates = profile.context?.plates ?? [];
+  if (plates.length > 1 && (!Number.isInteger(task.plateIndex) || task.plateIndex! < 1)) return null;
+  const plate = plates.find(item => item.index === job.plate);
   const url = historyArchiveUrl(plate?.gcode?.url) ?? historyArchiveUrl(profile.url);
-  if (!url) return null;
+  return {
+    objects: plate?.objects, skipped: plate?.skipped_objects, taskSkipped: task.skipObjects,
+    plate: job.plate, archive: url ? () => downloadHistoryArchive(url) : null,
+  };
+}
+
+async function downloadHistoryArchive(url: URL) {
   const response = await fetch(url, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(30_000) });
   if (!response.ok || !response.body) throw new Error("History archive download failed");
-  return { body: response.body, plate: job.plate };
+  return response.body;
+}
+
+export async function fetchHistoryPrintArchive(printerId: string, taskId: string) {
+  const layout = await fetchHistoryPlateLayout(printerId, taskId);
+  if (!layout?.archive) return null;
+  return { body: await layout.archive(), plate: layout.plate };
 }
 
 export const fetchPrintJobsAndUsageFromCloud = async (recentLimit = 20) => {
