@@ -14,6 +14,7 @@ import sharp from 'sharp';
 
 function compile(file, mocks = {}, globals = {}, extraSource = '') {
   const exports = {};
+  if (file.endsWith('/print-monitor.ts')) mocks['./telegram-status'] ??= { syncTelegramCards: async () => {} };
   if (file.endsWith('/print-monitor.ts')) mocks['./production-observer'] ??= { recordFinishedPrint: async () => {}, syncProductionHistory: async () => {} };
   const source = ts.transpileModule(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8') + extraSource, {
     fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
@@ -1156,4 +1157,42 @@ test('A1 camera position needs fresh idle and either visible travel or clearance
     { statusStale: true }]) assert.equal(allowed({}, change), false);
   for (const change of [{ state: 'occupied' }, { state: 'empty' }, { platePresent: false }, { personOrHandVisible: true },
     { cameraView: 'unsuitable' }]) assert.equal(allowed({}, {}, change), false);
+});
+
+test('fixed Telegram card survives restart and changes text and camera image on the same message', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'telegram-cards-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  let photo = null; const requests = [];
+  const mocks = { 'node:fs/promises': { default: fs }, 'node:path': { default: path }, 'node:crypto': { randomUUID, createHash },
+    './decision': decisions, './local-state': { readLastPrinterPhoto: async () => photo }, '@/lib/supabase/admin': {} };
+  const globals = { FormData, Blob, fetch: async (url, opts) => {
+    requests.push([url.split('/').pop(), Object.fromEntries(opts.body)]);
+    return Response.json({ ok: true, result: { message_id: 17 } });
+  } };
+  const load = () => compile('src/lib/printer-automation/telegram-status.ts', mocks, globals, '\nexport { updateCard };').updateCard;
+  const cfg = { token: '1:secret', chatId: '-10010', threadId: 7, eventChatId: '-20' };
+  const p = { ...printer, name: 'A1 mini', statusObservedAt: new Date().toISOString() };
+  await Promise.all([load()(cfg,dir,p),load()(cfg,dir,p)]);
+  await load()(cfg,dir,p);
+  photo = { capturedAt: new Date().toISOString(), jpeg: 'YWJj', sha256: 'hash' };
+  await load()(cfg,dir,p);
+  await load()(cfg,dir,{...p, status: 'printing', progress: 5});
+  assert.deepEqual(requests.map(r=>r[0]), ['sendMessage','editMessageMedia','editMessageCaption']);
+  assert.ok(requests.every(r=>r[1].chat_id===cfg.chatId));
+  assert.equal(requests[0][1].message_thread_id,'7');
+  assert.equal(requests[0][1].disable_notification,'true');
+  assert.ok(requests.slice(1).every(r=>r[1].message_id==='17'));
+});
+
+test('each clearance event goes to the opt-in group without a forum thread', async () => {
+  let payload;
+  const mod = compile('src/lib/printer-automation/print-monitor.ts', {
+    'node:fs/promises': {}, 'node:path': {}, 'node:timers/promises': {}, 'node:crypto': {}, '@/lib/bambu-cloud': {},
+    './native-detection': {}, '@/lib/openai': {}, './bridge': {}, './decision': decisions, './vision': {},
+  }, { process: { env: { PRINTER_TELEGRAM_BOT_TOKEN: '1:token', PRINTER_TELEGRAM_CHAT_ID: '-1001',
+      PRINTER_TELEGRAM_THREAD_ID: '7', PRINTER_TELEGRAM_EVENT_CHAT_ID: '-29' } },
+    fetch: async (_, req) => { payload=JSON.parse(req.body); return Response.json({ok:true}); } });
+  assert.equal(await mod.notifySeriesClearance('A1',2,randomUUID(),4),'sent');
+  assert.equal(payload.chat_id,'-29'); assert.equal(payload.message_thread_id,undefined);
+  assert.equal(payload.reply_markup.inline_keyboard[0][0].text,'Drucker geleert');
 });

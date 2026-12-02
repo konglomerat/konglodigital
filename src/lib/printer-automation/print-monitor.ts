@@ -10,6 +10,7 @@ import { capturePrinterImage } from "./bridge";
 import { isFreshPrinterState, normalizePrinterModel } from "./decision";
 import { printerBedVisionModel } from "./vision";
 
+import { syncTelegramCards } from "./telegram-status";
 import { recordFinishedPrint, syncProductionHistory } from "./production-observer";
 
 const secondLookDelayMs = 15_000;
@@ -38,16 +39,16 @@ export async function monitorState(): Promise<State> {
   }
 }
 
-export type TelegramConfig = { token: string; chatId: string; threadId: number };
+export type TelegramConfig = { token: string; chatId: string; threadId: number; eventChatId?: string };
 export async function telegramConfig(): Promise<TelegramConfig | null> {
   let config = { token: process.env.PRINTER_TELEGRAM_BOT_TOKEN, chatId: process.env.PRINTER_TELEGRAM_CHAT_ID,
-    threadId: Number(process.env.PRINTER_TELEGRAM_THREAD_ID) };
+    eventChatId: process.env.PRINTER_TELEGRAM_EVENT_CHAT_ID, threadId: Number(process.env.PRINTER_TELEGRAM_THREAD_ID) };
   if (!config.token) {
     try { config = JSON.parse(await fs.readFile(path.join(directory(), "telegram.json"), "utf8")); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
   if (!config.token || !/^-100\d+$/.test(config.chatId ?? "") || !Number.isSafeInteger(config.threadId) || config.threadId <= 0) return null;
-  return { token: config.token, chatId: String(config.chatId), threadId: config.threadId };
+  return { token: config.token, chatId: String(config.chatId), threadId: config.threadId, ...(config.eventChatId && /^-[1-9]\d+$/.test(config.eventChatId) && String(config.eventChatId) !== String(config.chatId) ? { eventChatId: String(config.eventChatId) } : {}) };
 }
 
 export function printerTelegramKeyboard(callback?: string, printerName?: string) {
@@ -73,7 +74,7 @@ async function sendTopicText(text: string, callback?: string): Promise<"sent" | 
   try {
     const response = await fetch(`https://api.telegram.org/bot${config.token}/sendMessage`, {
       method: "POST", headers: { "Content-Type": "application/json" }, redirect: "error",
-      body: JSON.stringify({ chat_id: config.chatId, message_thread_id: config.threadId, text, reply_markup: printerTelegramKeyboard(callback) }),
+      body: JSON.stringify({ ...(config.eventChatId ? { chat_id: config.eventChatId } : { chat_id: config.chatId, message_thread_id: config.threadId }), text, reply_markup: printerTelegramKeyboard(callback) }),
       signal: AbortSignal.timeout(15_000),
     });
     const body = await response.json();
@@ -216,8 +217,8 @@ async function deliverAlerts() {
     const file = path.join(directory(), name);
     const alert: Alert = JSON.parse(await fs.readFile(file, "utf8"));
     const data = new FormData();
-    data.set("chat_id", config.chatId);
-    data.set("message_thread_id", String(config.threadId));
+    data.set("chat_id", config.eventChatId || config.chatId);
+    if (!config.eventChatId) data.set("message_thread_id", String(config.threadId));
     let keyboard;
     if (alert.target && process.env.PRINTER_AUTOMATION_LIVE_ENABLED === "true") {
       const id = name.match(/-([a-f0-9-]{36})\.json$/)?.[1];
@@ -369,6 +370,9 @@ async function tick() {
       }
     }
     await Promise.all([checkNext(), checkNext()]);
+    const config = await telegramConfig();
+    if (config?.eventChatId) await syncTelegramCards(config, directory(), printers, state.printers)
+      .catch(() => console.warn("Telegram-Druckerübersicht ausstehend."));
     state.completedAt = new Date().toISOString();
     await writeJson(statePath(), state);
   }
