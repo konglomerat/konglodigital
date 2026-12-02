@@ -1196,3 +1196,54 @@ test('each clearance event goes to the opt-in group without a forum thread', asy
   assert.equal(payload.chat_id,'-29'); assert.equal(payload.message_thread_id,undefined);
   assert.equal(payload.reply_markup.inline_keyboard[0][0].text,'Drucker geleert');
 });
+
+test('pinned guide follows replacement cards across ticks, partial fleets, retries and restarts', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'telegram-guide-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const cfg = { token: '1:secret', chatId: '-10010', threadId: 7 };
+  const key = createHash('sha256').update(JSON.stringify(['1', cfg.chatId, cfg.threadId])).digest('hex');
+  const file = path.join(dir, 'telegram-guide-' + key + '.json');
+  const footer = [[{ text: 'Einzelmeldungen', url: 'https://t.me/+example' }]];
+  await fs.writeFile(file, JSON.stringify({ messageId: 12, cards: {}, footer }));
+  const mocks = { 'node:fs/promises': { default: fs }, 'node:path': { default: path }, 'node:crypto': { randomUUID, createHash },
+    './decision': decisions, './local-state': { readLastPrinterPhoto: async () => null },
+    '@/lib/supabase/admin': { createSupabaseAdminClient: () => ({ from: () => ({ select: () => ({ data: [] }) }) }) } };
+  let nextId = 20;
+  const guideEdits = [];
+  let guideError;
+  const run = printers => {
+    const fetch = async (url, opts) => {
+      switch (url.split('/').pop()) {
+        case 'sendMessage': return Response.json({ ok: true, result: { message_id: nextId++ } });
+        case 'editMessageText':
+          assert.equal(opts.body.get('message_id'), '20');
+          return Response.json({ ok: false, error_code: 400, description: 'Bad Request: message to edit not found' });
+        case 'editMessageReplyMarkup':
+          guideEdits.push(JSON.parse(opts.body));
+          return Response.json(guideError || { ok: true });
+        default: throw new Error('Unexpected Telegram call');
+      }
+    };
+    return compile('src/lib/printer-automation/telegram-status.ts', mocks, { FormData, fetch }).syncTelegramCards(cfg, dir, printers, {});
+  };
+  const right = { ...printer, name: 'P2S rechts', statusObservedAt: new Date().toISOString() };
+  const left = { ...right, id: 'p2', name: 'P2S links' };
+  await run([right, left]);
+  const changed = { ...right, status: 'printing', progress: 10 };
+  await run([changed]); // Deleted card, no replacement confirmed yet.
+  assert.equal(guideEdits.length, 1);
+  guideError = { ok: false, error_code: 429, description: 'Too many requests' };
+  await assert.rejects(run([changed]), /nicht bestätigt/);
+  assert.equal(JSON.parse(await fs.readFile(file)).cards.p1.messageId, 20);
+  guideError = { ok: false, error_code: 400, description: 'Bad Request: message is not modified' };
+  await run([changed]); // Reconcile an edit Telegram already applied.
+  assert.deepEqual(guideEdits[2], {
+    chat_id: cfg.chatId, message_id: 12, reply_markup: { inline_keyboard: [
+      [{ text: 'P2S links', url: 'https://t.me/c/10/7/21' }, { text: 'P2S rechts', url: 'https://t.me/c/10/7/22' }],
+      ...footer,
+    ] },
+  });
+  assert.equal(JSON.parse(await fs.readFile(file)).cards.p1.messageId, 22);
+  await run([left, changed]);
+  assert.equal(guideEdits.length, 3);
+});

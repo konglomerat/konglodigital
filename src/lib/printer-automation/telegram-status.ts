@@ -9,6 +9,12 @@ import { isFreshPrinterState } from "./decision";
 import type { Automation } from "./types";
 
 type Card = { messageId: number; photo: string; fingerprint: string };
+type GuideCard = { name: string; messageId: number };
+type Guide = {
+  messageId: number;
+  cards: Record<string, GuideCard>;
+  footer: { text: string; url: string }[][];
+};
 type Check = { incident: boolean; job: string; result: string };
 type Series = Pick<Automation, "printer_id" | "mode" | "phase" | "series_paused" | "remaining_runs" | "last_run_id" | "revision" | "clearance_check">;
 const labels = { printing: "🟢 Druckt", paused: "⏸ Druck pausiert", idle: "Bereit", error: "⚠️ Störung", offline: "Offline", unknown: "Status unbekannt" };
@@ -50,7 +56,7 @@ async function updateCard(config: TelegramConfig, directory: string, p: BambuPri
   const { caption, keyboard } = statusContent(p, series, check, photo?.capturedAt);
   const hash = photo?.sha256 || card?.photo || "";
   const fingerprint = JSON.stringify([caption, keyboard, hash]);
-  if (card?.fingerprint === fingerprint) return;
+  if (card?.fingerprint === fingerprint) return card.messageId;
   const data = new FormData();
   data.set("chat_id", config.chatId);
   data.set("reply_markup", JSON.stringify(keyboard));
@@ -85,9 +91,44 @@ async function updateCard(config: TelegramConfig, directory: string, p: BambuPri
     throw new Error("Telegram-Statuskarte konnte nicht aktualisiert werden.");
   }
   const messageId = card?.messageId ?? result.result?.message_id;
-  if (!Number.isSafeInteger(messageId) || messageId <= 0) throw new Error("Telegram-Statuskarte unbestätigt.");
+  if (typeof messageId !== "number" || !Number.isSafeInteger(messageId) || messageId <= 0) throw new Error("Telegram-Statuskarte unbestätigt.");
   const tmp = file + "." + randomUUID();
   await fs.writeFile(tmp, JSON.stringify({ messageId, photo: hash, fingerprint }), { mode: 0o600 });
+  await fs.rename(tmp, file);
+  return messageId;
+}
+
+// This receipt belongs to the existing pinned guide. Its cards describe the last confirmed edit.
+async function syncGuide(config: TelegramConfig, directory: string, updates: Record<string, GuideCard>) {
+  const scope = [config.token.split(":")[0], config.chatId, config.threadId];
+  const key = createHash("sha256").update(JSON.stringify(scope)).digest("hex");
+  const file = path.join(directory, "telegram-guide-" + key + ".json");
+  let guide: Guide;
+  try { guide = JSON.parse(await fs.readFile(file, "utf8")); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
+
+  const changed = Object.entries(updates).some(([id, card]) =>
+    guide.cards[id]?.messageId !== card.messageId || guide.cards[id]?.name !== card.name);
+  if (!changed) return;
+  // A missing printer or an unconfirmed replacement must not remove its button.
+  const cards = { ...guide.cards, ...updates };
+  const ordered = Object.values(cards).sort((a, b) => a.name.localeCompare(b.name, "de") || a.messageId - b.messageId);
+  const links = ordered.map(({ name, messageId }) => ({
+    text: name, url: `https://t.me/c/${config.chatId.slice(4)}/${config.threadId}/${messageId}`,
+  }));
+  const rows = [];
+  for (let i = 0; i < links.length; i += 2) rows.push(links.slice(i, i + 2));
+  const response = await fetch(`https://api.telegram.org/bot${config.token}/editMessageReplyMarkup`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, redirect: "error", signal: AbortSignal.timeout(12_000),
+    body: JSON.stringify({ chat_id: config.chatId, message_id: guide.messageId,
+      reply_markup: { inline_keyboard: [...rows, ...guide.footer] } }),
+  });
+  const result = await response.json();
+  if (!result.ok && !(result.error_code === 400 && /message is not modified/i.test(result.description))) {
+    throw new Error("Telegram hat die Links der Druckeranleitung nicht bestätigt.");
+  }
+  const tmp = file + "." + randomUUID();
+  await fs.writeFile(tmp, JSON.stringify({ ...guide, cards }), { mode: 0o600 });
   await fs.rename(tmp, file);
 }
 
@@ -96,7 +137,12 @@ export async function syncTelegramCards(config: TelegramConfig, directory: strin
     .select("printer_id,mode,phase,series_paused,remaining_runs,last_run_id,revision,clearance_check");
   if (error) throw new Error("Druckserien nicht verfügbar.");
   const series = new Map((data as Series[]).map(s => [s.printer_id, s]));
+  const updates: Record<string, GuideCard> = {};
   for (const p of printers) {
-    await updateCard(config, directory, p, series.get(p.id), checks[p.id]).catch(() => console.warn("Telegram-Statuskarte ausstehend", p.name));
+    try {
+      const messageId = await updateCard(config, directory, p, series.get(p.id), checks[p.id]);
+      if (messageId) updates[p.id] = { name: p.name, messageId };
+    } catch { console.warn("Telegram-Statuskarte ausstehend", p.name); }
   }
+  await syncGuide(config, directory, updates);
 }
