@@ -177,11 +177,10 @@ export default function AntraegeClient() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId, loadDetail]);
 
-  // Der Rechnungsentwurf erscheint in Campai erst ~30 s nach dem Annehmen.
+  // Der Rechnungsentwurf erscheint in Campai erst einige Zeit nach dem Annehmen.
   const waitingForInvoice =
     detail?.application.status === "invoice_draft" &&
-    !detail.application.campai.invoiceId &&
-    !detail.application.campai.noInvoiceDue;
+    !detail.application.campai.invoiceId;
   useEffect(() => {
     if (!waitingForInvoice || !activeId) return;
     const timer = setInterval(() => void loadDetail(activeId), INVOICE_POLL_MS);

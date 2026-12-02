@@ -12,7 +12,7 @@
 // - `createDebtor: true` beim Anlegen des Kontakts legt keinen Debitor an.
 // - Verträge brauchen `options: []` und `pause: null`.
 // - `contracts/collect` arbeitet asynchron: der Rechnungsentwurf erscheint
-//   erst etwa 30 s später. Ein Entwurf hat noch keine Datei — die Vorschau
+//   meist nach etwa 30 s, manchmal erst nach knapp 30 min. Ein Entwurf hat noch keine Datei — die Vorschau
 //   kommt aus `receipts/preview`.
 // - Hochgeladene Dateien (`misc/storage/uploadUrl`) lassen sich genau einmal
 //   verwenden.
@@ -439,27 +439,45 @@ export const createContract = async (
 };
 
 /**
- * Rechnet die fälligen Verträge als Entwurf ab. `false`, wenn nichts fällig
- * ist — collect antwortet sonst mit 500.
+ * Rechnet genau diese Verträge als einen Entwurf ab, auch wenn sie erst
+ * demnächst fällig sind. Ohne Statusfilter: „upcoming" ließe Verträge mit
+ * Beginn in der Vergangenheit aus. Dafür schützt nichts davor, beim zweiten
+ * Versuch den nächsten Zeitraum abzurechnen — deshalb die Prüfung vorab.
  */
-export const collectDraft = async (contactId: string) => {
-  const due = list(
-    record(
-      await mandate("crm/contracts/list", {
-        body: { contactId, status: "collect", limit: PAGE_SIZE },
-      }),
-    )?.contracts,
+export const collectDraft = async (contactId: string, contractIds: string[]) => {
+  const contracts = await Promise.all(
+    contractIds.map(async (id) =>
+      record(await mandate(`crm/contracts/${encodeURIComponent(id)}`)),
+    ),
   );
-  if (due.length === 0) return false;
+  const started = contracts.filter(
+    (contract) =>
+      contract?.lastCollection || record(contract?.nextCollection)?.contractCollectionId,
+  );
+  if (started.length === contracts.length) return;
+  if (started.length > 0) {
+    throw new CampaiError(
+      "Ein Teil der ausgewählten Verträge ist in Campai schon abgerechnet. Bitte die Abrechnung dort prüfen.",
+    );
+  }
+
+  // Campai fasst offenbar nur Verträge mit gleicher Fälligkeit zusammen.
+  const dueDates = new Set(
+    contracts.map((contract) => text(record(contract?.nextCollection)?.dueAt).slice(0, 10)),
+  );
+  if (dueDates.size > 1) {
+    throw new CampaiError(
+      "Die Verträge haben in Campai unterschiedliche Fälligkeiten und kämen auf getrennte Rechnungen. Bitte die Abrechnungseinstellungen der Tarife und die Verträge prüfen oder ohne Zugangskarte abrechnen.",
+    );
+  }
 
   await mandate("crm/contracts/collect", {
     body: {
       contactId,
-      status: "collect",
+      selection: { ids: contractIds },
       settings: { mode: "draft", mergeReceipts: true, createElectronicInvoices: false },
     },
   });
-  return true;
 };
 
 const toInvoice = (receipt: JsonRecord): ApplicationInvoice => {
@@ -487,14 +505,24 @@ const toInvoice = (receipt: JsonRecord): ApplicationInvoice => {
 
 /**
  * Die neueste nicht stornierte Rechnung des Debitors seit `since` — auch als
- * Entwurf. Nach Debitor filtert nur die Volltextsuche, und die ist unscharf.
+ * Entwurf. Nach Debitor filtert `userFilter` (als JSON-String); `searchTerm`
+ * findet die Debitornummer nicht verlässlich.
  */
 export const findInvoice = async (debtorAccount: number, since: string) => {
   const sinceTime = new Date(since).getTime();
+  const filter = {
+    operator: "and",
+    groups: [
+      {
+        operator: "and",
+        fields: [{ path: "account", comparator: "equals", value: debtorAccount }],
+      },
+    ],
+  };
   const receipts = list(
     record(
       await mandate("finance/receipts/list", {
-        body: { searchTerm: String(debtorAccount), limit: PAGE_SIZE },
+        body: { userFilter: JSON.stringify(filter), limit: PAGE_SIZE },
       }),
     )?.receipts,
   )

@@ -56,7 +56,7 @@ export type WorkflowCampai = {
     fileName: string,
   ) => Promise<string>;
   createContract: (contactId: string, planId: string, startDay: string) => Promise<string>;
-  collectDraft: (contactId: string) => Promise<boolean>;
+  collectDraft: (contactId: string, contractIds: string[]) => Promise<void>;
   findInvoice: (debtorAccount: number, since: string) => Promise<ApplicationInvoice | null>;
   getInvoice: (invoiceId: string) => Promise<ApplicationInvoice>;
   invoicePdf: (invoice: ApplicationInvoice) => Promise<Uint8Array>;
@@ -166,12 +166,14 @@ const requireContact = (application: MembershipApplication) => {
 /**
  * Annehmen: aus dem Kontakt ein Mitglied machen, Debitor, Beitragsfelder,
  * Antrag als Dokument, Verträge und der Rechnungsentwurf. Der Entwurf
- * erscheint in Campai erst ~30 s später — den holt syncInvoice() ab.
+ * erscheint in Campai erst später — den holt syncInvoice() ab.
  */
 export const acceptApplication = (
   application: MembershipApplication,
   actor: string,
   deps: WorkflowDeps,
+  /** Den Vertrag der Zugangskarte mit auf die erste Rechnung nehmen. */
+  includeAccess = true,
 ) => {
   if (!isUndecided(application.status)) {
     throw new WorkflowError("Der Antrag ist schon entschieden.");
@@ -232,12 +234,13 @@ export const acceptApplication = (
       await step({ campai: { contracts: { ...current.campai.contracts, [planId]: contractId } } });
     }
 
-    if (!current.campai.collectedAt && !current.campai.noInvoiceDue) {
+    if (!current.campai.collectedAt) {
       const startedAt = deps.now();
-      const collected = await deps.campai.collectDraft(contactId);
-      await step({
-        campai: collected ? { collectedAt: startedAt } : { noInvoiceDue: true },
-      });
+      const contracts = current.campai.contracts ?? {};
+      // Der Jahresbeitrag steht immer vorn und immer auf der Rechnung.
+      const contractIds = contractPlanIds(current.data).map((planId) => contracts[planId]);
+      await deps.campai.collectDraft(contactId, includeAccess ? contractIds : contractIds.slice(0, 1));
+      await step({ campai: { collectedAt: startedAt } });
     }
 
     return { status: "invoice_draft", history: { by: actor, type: "accepted" } };
@@ -252,7 +255,7 @@ export const syncInvoice = async (
   application: MembershipApplication,
   deps: WorkflowDeps,
 ): Promise<{ application: MembershipApplication; invoice: ApplicationInvoice | null }> => {
-  const { invoiceId, collectedAt, debtorAccount } = application.campai;
+  const { invoiceId, memberAt, collectedAt, debtorAccount } = application.campai;
   if (invoiceId) {
     const invoice = await deps.campai.getInvoice(invoiceId);
     return { application: await recordPayment(application, invoice, deps), invoice };
@@ -260,7 +263,7 @@ export const syncInvoice = async (
   if (application.status !== "invoice_draft" || !collectedAt || !debtorAccount) {
     return { application, invoice: null };
   }
-  const invoice = await deps.campai.findInvoice(debtorAccount, collectedAt);
+  const invoice = await deps.campai.findInvoice(debtorAccount, memberAt ?? collectedAt);
   if (!invoice) return { application, invoice: null };
   return {
     application: await deps.save(application, { campai: { invoiceId: invoice.id } }),
@@ -374,11 +377,11 @@ export const releaseInvoice = (
     const contactId = requireContact(application);
     const attachments: { fileName: string; resource: string }[] = [];
 
-    if (!application.campai.noInvoiceDue && !withoutInvoice) {
+    if (!withoutInvoice) {
       const invoiceId = application.campai.invoiceId;
       if (!invoiceId) {
         throw new WorkflowError(
-          "Campai legt die Rechnung noch an. Bitte in einer Minute noch einmal versuchen.",
+          "Campai legt die Rechnung noch an. Bitte später noch einmal versuchen.",
         );
       }
       let invoice = await deps.campai.getInvoice(invoiceId);

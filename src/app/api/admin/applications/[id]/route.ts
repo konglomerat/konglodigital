@@ -218,7 +218,12 @@ export const POST = async (request: NextRequest, context: Context) => {
       }
 
       case "accept":
-        updated = await acceptApplication(application, auth.actor, workflowDeps);
+        updated = await acceptApplication(
+          application,
+          auth.actor,
+          workflowDeps,
+          body.includeAccess !== false,
+        );
         break;
 
       case "release":

@@ -54,8 +54,6 @@ export type CampaiProgress = {
   /** Plan-ID → Vertrags-ID, damit ein erneuter Klick keinen Vertrag doppelt anlegt. */
   contracts?: Record<string, string>;
   collectedAt?: string;
-  /** Beim Annehmen war noch nichts fällig (Eintritt in der Zukunft). */
-  noInvoiceDue?: boolean;
   invoiceId?: string;
   invoiceNumber?: string;
   welcomeSentAt?: string;

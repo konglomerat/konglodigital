@@ -9,6 +9,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import SubPageTitle from "@/app/[lang]/admin/SubPageTitle";
 import Button from "@/components/knglmrt/Button";
+import Choice from "@/components/knglmrt/Choice";
 import FieldShell from "@/components/knglmrt/FieldShell";
 import FormSection from "@/components/knglmrt/FormSection";
 import Notice from "@/components/knglmrt/Notice";
@@ -35,6 +36,7 @@ const isPdfFile = (file: File) =>
 export default function NeuesMitgliedClient() {
   const router = useRouter();
   const [initial] = useState(emptyApplication);
+  const [includeAccess, setIncludeAccess] = useState(true);
   const [scan, setScan] = useState<File | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -78,6 +80,7 @@ export default function NeuesMitgliedClient() {
       const body = new FormData();
       body.set("data", JSON.stringify(data));
       body.set("scan", scan);
+      body.set("includeAccess", String(includeAccess));
       const response = await fetch("/api/admin/applications", { method: "POST", body });
       const payload = (await response.json().catch(() => ({}))) as {
         application?: MembershipApplication;
@@ -150,6 +153,12 @@ export default function NeuesMitgliedClient() {
                   className="block w-full text-foreground file:mr-3 file:cursor-pointer file:border-0 file:bg-primary file:px-3 file:py-2 file:font-bold file:text-primary-foreground"
                 />
               </FieldShell>
+              <Choice
+                label="Zugangskarte (falls gewählt) mit auf die erste Rechnung"
+                checked={includeAccess}
+                disabled={saving}
+                onChange={(event) => setIncludeAccess(event.target.checked)}
+              />
               {error ? (
                 <Notice tone="gelb" title="Das hat nicht geklappt">
                   {error}

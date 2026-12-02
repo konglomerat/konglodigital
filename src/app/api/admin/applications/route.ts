@@ -128,7 +128,12 @@ export const POST = async (request: NextRequest) => {
   }
 
   try {
-    const accepted = await acceptApplication(application, auth.actor, workflowDeps);
+    const accepted = await acceptApplication(
+      application,
+      auth.actor,
+      workflowDeps,
+      form?.get("includeAccess") !== "false",
+    );
     return NextResponse.json({ application: { ...accepted, signatures: null } });
   } catch (error) {
     // Der Antrag ist gespeichert und steht unter „Offen" — dort lässt sich

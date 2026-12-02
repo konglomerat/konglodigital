@@ -52,7 +52,7 @@ import {
 import ApplicationEditForm from "./ApplicationEditForm";
 
 export type PanelAction =
-  | { action: "accept" }
+  | { action: "accept"; includeAccess: boolean }
   | { action: "release"; withoutInvoice?: boolean }
   | { action: "complete" }
   | { action: "inquiry"; text: string }
@@ -228,6 +228,7 @@ export default function ApplicationPanel({
   const paper = isPaperApplication(application);
   const [editing, setEditing] = useState(false);
   const [dialog, setDialog] = useState<DialogKind>(null);
+  const [includeAccess, setIncludeAccess] = useState(true);
   const [inquiryText, setInquiryText] = useState("");
   const [rejectReason, setRejectReason] = useState("");
   const [rejectReasonError, setRejectReasonError] = useState<string | null>(
@@ -255,8 +256,7 @@ export default function ApplicationPanel({
     application.status === "welcomed" && readyForCompletion(application);
   const waitingForInvoice =
     application.status === "invoice_draft" &&
-    !campai.invoiceId &&
-    !campai.noInvoiceDue;
+    !campai.invoiceId;
   const releasedBy = application.history.find(
     (entry) => entry.type === "invoice_released",
   );
@@ -273,6 +273,7 @@ export default function ApplicationPanel({
   };
 
   const openDialog = (kind: Exclude<DialogKind, null>) => {
+    if (kind === "accept") setIncludeAccess(true);
     if (kind === "inquiry") setInquiryText(inquiryDraft(data.firstName));
     if (kind === "reject") {
       setRejectReason("");
@@ -293,15 +294,6 @@ export default function ApplicationPanel({
   );
 
   const invoiceReview = () => {
-    if (campai.noInvoiceDue) {
-      return (
-        <p>
-          Beim Annehmen war noch nichts fällig (Eintritt am{" "}
-          {formatDate(data.entryAt)}). Campai rechnet dann regulär ab; die
-          Willkommensmail geht ohne Rechnung raus.
-        </p>
-      );
-    }
     if (invoice) {
       return (
         <span>
@@ -319,7 +311,10 @@ export default function ApplicationPanel({
     }
     if (invoiceError) return <Notice tone="gelb">{invoiceError}</Notice>;
     return (
-      <p>Campai erstellt die Rechnung — die Ansicht lädt von selbst nach.</p>
+      <p>
+        Campai erstellt die Rechnung. Das kann bis zu 30 Minuten dauern, die
+        Ansicht lädt von selbst nach.
+      </p>
     );
   };
 
@@ -380,17 +375,15 @@ export default function ApplicationPanel({
                   >
                     Rechnung freigeben + senden
                   </Button>
-                  {campai.noInvoiceDue ? null : (
-                    <Button
-                      kind="ghost"
-                      size="small"
-                      className="self-start"
-                      disabled={busy}
-                      onClick={() => openDialog("releaseWithoutInvoice")}
-                    >
-                      Ohne Rechnung senden
-                    </Button>
-                  )}
+                  <Button
+                    kind="ghost"
+                    size="small"
+                    className="self-start"
+                    disabled={busy}
+                    onClick={() => openDialog("releaseWithoutInvoice")}
+                  >
+                    Ohne Rechnung senden
+                  </Button>
                 </div>
               ),
             };
@@ -833,7 +826,7 @@ export default function ApplicationPanel({
           <Button
             kind="primary"
             loading={busy}
-            onClick={() => void run({ action: "accept" })}
+            onClick={() => void run({ action: "accept", includeAccess })}
           >
             Annehmen
           </Button>,
@@ -856,6 +849,13 @@ export default function ApplicationPanel({
             raus
           </li>
         </ul>
+        {data.accessTariff && data.accessTariff !== "none" ? (
+          <Choice
+            label="Zugangskarte mit auf die erste Rechnung"
+            checked={includeAccess}
+            onChange={(event) => setIncludeAccess(event.target.checked)}
+          />
+        ) : null}
       </Dialog>
 
       <Dialog
@@ -955,9 +955,7 @@ export default function ApplicationPanel({
         )}
       >
         <p>
-          {campai.noInvoiceDue
-            ? `Die Willkommensmail (Campai-Vorlage „Willkommen, Teil 1/2“) geht an ${data.email}, ohne Rechnung.`
-            : `Die Rechnung${invoice ? ` über ${formatEuroCents(invoice.amountCents)}` : ""} wird in Campai abgeschlossen und kann danach nicht mehr geändert werden. Sie geht als Anhang der Willkommensmail (Campai-Vorlage „Willkommen, Teil 1/2“) an ${data.email}.`}
+          {`Die Rechnung${invoice ? ` über ${formatEuroCents(invoice.amountCents)}` : ""} wird in Campai abgeschlossen und kann danach nicht mehr geändert werden. Sie geht als Anhang der Willkommensmail (Campai-Vorlage „Willkommen, Teil 1/2“) an ${data.email}.`}
         </p>
       </Dialog>
 

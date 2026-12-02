@@ -128,7 +128,9 @@ const makeDeps = (campai: Partial<WorkflowCampai> = {}) => {
         calls.push(`createContract:${planId}`);
         return `contract-${planId}`;
       }),
-      collectDraft: track("collectDraft", true),
+      collectDraft: vi.fn(async () => {
+        calls.push("collectDraft");
+      }),
       findInvoice: track("findInvoice", invoice()),
       getInvoice: track("getInvoice", invoice()),
       invoicePdf: track("invoicePdf", new Uint8Array([1])),
@@ -267,11 +269,19 @@ describe("acceptApplication", () => {
     expect(calls.slice(0, 2)).toEqual(["makeMember", "ensureDebtor"]);
   });
 
-  it("merkt sich, wenn noch nichts fällig ist", async () => {
-    const { deps } = makeDeps({ collectDraft: async () => false });
-    const result = await acceptApplication(application(), "Vincent", deps);
-    expect(result.campai.noInvoiceDue).toBe(true);
-    expect(result.campai.collectedAt).toBeUndefined();
+  it("rechnet beide Verträge ab, ohne Häkchen nur den Jahresbeitrag", async () => {
+    const annual = `contract-${ANNUAL_PLAN_ID}`;
+    const both = makeDeps();
+    await acceptApplication(application(), "Vincent", both.deps);
+    expect(both.deps.campai.collectDraft).toHaveBeenCalledWith("contact-1", [
+      annual,
+      `contract-${ABO_KLEIN_PLAN_ID}`,
+    ]);
+
+    const annualOnly = makeDeps();
+    const result = await acceptApplication(application(), "Vincent", annualOnly.deps, false);
+    expect(annualOnly.deps.campai.collectDraft).toHaveBeenCalledWith("contact-1", [annual]);
+    expect(Object.keys(result.campai.contracts ?? {})).toHaveLength(2);
   });
 
   it("nimmt keinen entschiedenen Antrag und keine Lastschrift an", async () => {
@@ -339,16 +349,6 @@ describe("releaseInvoice", () => {
     const waiting = application({ status: "invoice_draft", campai: { contactId: "contact-1" } });
     await expect(releaseInvoice(waiting, "Vincent", deps)).rejects.toThrow(/noch einmal/);
     expect(calls).toEqual([]);
-  });
-
-  it("schickt ohne Anhang, wenn nichts fällig war", async () => {
-    const { deps } = makeDeps();
-    await releaseInvoice(
-      application({ status: "invoice_draft", campai: { contactId: "contact-1", noInvoiceDue: true } }),
-      "Vincent",
-      deps,
-    );
-    expect(deps.campai.sendTemplateMessage).toHaveBeenCalledWith("contact-1", WELCOME_TEMPLATE_ID, []);
   });
 
   it("schickt auf Wunsch ohne Rechnung und lässt den Entwurf liegen", async () => {
