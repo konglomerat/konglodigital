@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+import { logResult } from "@/lib/activity-log";
 import {
   type CampaiPaymentMethodType,
   isCampaiPaymentMethodType,
@@ -325,6 +326,21 @@ export const POST = async (request: NextRequest) => {
     paymentMethod: paymentMethodPayload,
   };
 
+  const summary = `${existingInvoiceId ? "Rechnung geändert" : "Rechnung"} an ${prepared.payload.accountName || "?"} · ${prepared.payload.title}`;
+  const log = (entry: {
+    ok: boolean;
+    warnings?: (string | undefined)[];
+    campaiRef?: string | null;
+    detail?: unknown;
+  }) =>
+    logResult({
+      actor: user,
+      area: "buchung",
+      action: existingInvoiceId ? "invoice.update" : "invoice.create",
+      summary,
+      ...entry,
+    });
+
   const endpoint = existingInvoiceId
     ? `${config.baseUrl}/receipts/invoice/${existingInvoiceId}`
     : `${config.baseUrl}/receipts/invoice`;
@@ -340,6 +356,11 @@ export const POST = async (request: NextRequest) => {
 
   if (!response.ok) {
     const errorBody = await response.text();
+    log({
+      ok: false,
+      campaiRef: existingInvoiceId,
+      detail: { campaiStatus: response.status, campaiError: errorBody },
+    });
     return NextResponse.json(
       {
         error:
@@ -394,6 +415,7 @@ export const POST = async (request: NextRequest) => {
     }
   }
 
+  log({ ok: true, warnings: [noteWarning, paymentWarning], campaiRef: receiptId });
   return NextResponse.json({
     id: receiptId,
     noteWarning,

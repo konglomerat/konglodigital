@@ -19,6 +19,7 @@ import {
   type ApplicationInvoice,
   type ChecklistStep,
   type MembershipApplication,
+  displayName,
 } from "@/lib/membership-applications/types";
 import {
   readApplicationData,
@@ -34,6 +35,8 @@ import {
   tagRejection,
   WorkflowError,
 } from "@/lib/membership-applications/workflow";
+
+import { logActivity } from "@/lib/activity-log";
 
 import { authorizeApplications, errorResponse, messageOf } from "../auth";
 
@@ -138,14 +141,43 @@ export const PATCH = async (request: NextRequest, context: Context) => {
   }
 };
 
+const ACTION_LABELS: Record<string, string> = {
+  inquiry: "Rückfrage",
+  reject: "Abgelehnt",
+  check: "Checkliste",
+  accept: "Angenommen",
+  release: "Rechnung freigegeben",
+  complete: "Mitgliedschaft abgeschlossen",
+  delete: "Gelöscht",
+};
+
+const logApplication = (
+  auth: { actor: string; user: { id: string } },
+  application: MembershipApplication,
+  action: string,
+  error?: unknown,
+) =>
+  logActivity({
+    actor: auth.user,
+    actorName: auth.actor,
+    area: "antrag",
+    action: `application.${action}`,
+    status: error ? "error" : "ok",
+    summary: `Antrag ${application.number} · ${ACTION_LABELS[action] ?? action} · ${displayName(application)}`,
+    campaiRef: application.campai.contactId ?? null,
+    detail: error ? { error: messageOf(error) ?? String(error) } : undefined,
+  });
+
 export const POST = async (request: NextRequest, context: Context) => {
   const auth = await authorizeApplications(request);
   if ("response" in auth) return auth.response;
 
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+  let loaded: MembershipApplication | null = null;
   try {
     const application = await load(context);
     if (!application) return notFound();
+    loaded = application;
     let updated: MembershipApplication;
 
     switch (body.action) {
@@ -243,11 +275,13 @@ export const POST = async (request: NextRequest, context: Context) => {
         return NextResponse.json({ error: "Unbekannte Aktion." }, { status: 400 });
     }
 
+    logApplication(auth, updated, String(body.action));
     return NextResponse.json(await withInvoice(updated));
   } catch (error) {
     // Den gespeicherten Fehler und den Stand danach mitschicken, damit die
     // Inbox beides zeigt.
     const application = await load(context).catch(() => null);
+    if (loaded) logApplication(auth, loaded, String(body.action), error);
     return NextResponse.json(
       {
         error: messageOf(error) ?? "Aktion fehlgeschlagen.",
@@ -275,6 +309,7 @@ export const DELETE = async (request: NextRequest, context: Context) => {
       );
     }
     await deleteApplication(application.id);
+    logApplication(auth, application, "delete");
     return NextResponse.json({ deleted: application.id });
   } catch (error) {
     return errorResponse(error, "Antrag konnte nicht gelöscht werden.");

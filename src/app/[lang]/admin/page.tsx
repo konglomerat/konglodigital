@@ -21,6 +21,11 @@ const LINKS = [
     label: "Mitglieder",
     description: "Campai-Kontakte einsehen und verknüpfen.",
   },
+  {
+    href: "/admin/log",
+    label: "Log",
+    description: "Was in der Verwaltung und im Selfservice passiert ist und was schiefging.",
+  },
 ];
 
 export default async function AdminRessortPage() {

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+import { logResult } from "@/lib/activity-log";
 import { extractReceiptCostCenters } from "@/lib/access/campai-receipt-cost-centers";
 import {
   costCenterForbiddenResponse,
@@ -113,14 +114,27 @@ export const POST = async (
       },
     );
 
+    const summary = `Beleg ${typeof receipt.receiptNumber === "string" ? receipt.receiptNumber : receiptId} storniert: ${reason}`;
+    const log = (ok: boolean, detail?: unknown) =>
+      logResult({
+        actor: routeAccess.user,
+        area: "beleg",
+        action: "receipt.cancel",
+        summary,
+        campaiRef: receiptId,
+        ok,
+        detail,
+      });
     if (!cancelResponse.ok) {
       const errorBody = await cancelResponse.text();
+      log(false, { campaiStatus: cancelResponse.status, campaiError: errorBody });
       return NextResponse.json(
         { error: errorBody || "Storno in Campai fehlgeschlagen." },
         { status: cancelResponse.status },
       );
     }
 
+    log(true);
     return NextResponse.json({ ok: true });
   } catch (error) {
     const message =

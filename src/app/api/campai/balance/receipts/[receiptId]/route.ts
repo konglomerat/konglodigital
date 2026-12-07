@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+import { logResult } from "@/lib/activity-log";
 import { extractReceiptCostCenters } from "@/lib/access/campai-receipt-cost-centers";
 import {
   costCenterForbiddenResponse,
@@ -117,6 +118,30 @@ export const GET = async (
     return NextResponse.json({ error: message }, { status: 500 });
   }
 };
+
+/** Beleg-Änderungen landen im Aktivitätslog (Verwaltung → Admin → Log). */
+const logReceipt = (
+  user: { id: string },
+  action: string,
+  summary: string,
+  receiptId: string,
+  ok: boolean,
+  detail?: unknown,
+) =>
+  logResult({
+    actor: user,
+    area: "beleg",
+    action: `receipt.${action}`,
+    summary,
+    campaiRef: receiptId,
+    ok,
+    detail,
+  });
+
+const receiptLabel = (receipt: Record<string, unknown> | null, receiptId: string) =>
+  typeof receipt?.receiptNumber === "string" && receipt.receiptNumber
+    ? receipt.receiptNumber
+    : receiptId;
 
 export const PATCH = async (
   request: NextRequest,
@@ -261,14 +286,23 @@ export const PATCH = async (
       },
     );
 
+    const label = `Beleg ${receiptLabel(receipt as Record<string, unknown>, receiptId)} bearbeitet`;
     if (!updateResponse.ok) {
       const errorBody = await updateResponse.text();
+      logReceipt(routeAccess.user, "update", label, receiptId, false, {
+        campaiStatus: updateResponse.status,
+        campaiError: errorBody,
+        payload,
+      });
       return NextResponse.json(
         { error: errorBody || "Campai request failed." },
         { status: updateResponse.status },
       );
     }
 
+    logReceipt(routeAccess.user, "update", label, receiptId, true, {
+      fields: Object.keys(payload),
+    });
     const refreshed = await fetchReceiptDetail(receiptId);
     if (!refreshed.ok) {
       return NextResponse.json(
@@ -280,6 +314,9 @@ export const PATCH = async (
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Beleg konnte nicht aktualisiert werden.";
+    logReceipt(routeAccess.user, "update", `Beleg ${receiptId} bearbeiten`, receiptId, false, {
+      error: message,
+    });
     return NextResponse.json({ error: message }, { status: 500 });
   }
 };
@@ -346,6 +383,15 @@ export const POST = async (
       ),
     });
 
+    const noteLabel = `Notiz an Beleg ${receiptLabel(current.receipt as Record<string, unknown>, receiptId)}`;
+    logReceipt(
+      routeAccess.user,
+      "note",
+      noteLabel,
+      receiptId,
+      noteResult.ok,
+      noteResult.ok ? undefined : { error: noteResult.error },
+    );
     if (!noteResult.ok) {
       return NextResponse.json({ error: noteResult.error }, { status: 502 });
     }

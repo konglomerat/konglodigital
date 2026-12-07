@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+import { errorMessage, logResult } from "@/lib/activity-log";
 import { fetchCampaiContactProfile } from "@/lib/campai-contact-profile";
 import type { CampaiAccessTariff } from "@/lib/campai-plans";
 import {
@@ -134,10 +135,23 @@ export const POST = async (request: NextRequest) => {
   }
   const paymentMethod =
     PAYMENT_METHODS.find((entry) => entry === body?.paymentMethod) ?? null;
+  const summary = `Tarifwechsel zu ${target}${paymentMethod ? ` (${paymentMethod})` : ""}${body?.requestCard === true ? " mit Kartenantrag" : ""}`;
+  const log = (ok: boolean, detail?: unknown, warnings?: string[]) =>
+    logResult({
+      actor: member.user,
+      area: "tarif",
+      action: "tariff.change",
+      summary,
+      campaiRef: member.contactId,
+      ok,
+      warnings,
+      detail,
+    });
 
   try {
     const profile = await fetchCampaiContactProfile(member.contactId);
     if (!profile) {
+      log(false, { error: "Campai-Kontakt nicht abrufbar" });
       return NextResponse.json<AccountTariffChangeResponse>(
         { error: "Dein Campai-Kontakt ist gerade nicht abrufbar." },
         { status: 502 },
@@ -173,8 +187,16 @@ export const POST = async (request: NextRequest) => {
         });
     }
 
+    log(
+      true,
+      { result },
+      result.cardRequested && result.transfer && !result.instructionsMailSent
+        ? ["Mail mit Anleitung (Dauerauftrag, Roseguarden) nicht verschickt"]
+        : [],
+    );
     return NextResponse.json<AccountTariffChangeResponse>({ result });
   } catch (error) {
+    log(false, { error: errorMessage(error) });
     if (error instanceof TariffChangeError) {
       return NextResponse.json<AccountTariffChangeResponse>(
         { error: error.message },

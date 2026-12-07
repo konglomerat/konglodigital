@@ -18,7 +18,10 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 import {
+  BONUS_OPTION_LABELS,
   EHRENAMTSBONUS_TABLE,
+  type EhrenamtsbonusCampaiSync,
+  type EhrenamtsbonusRequest,
   mapRequestRow,
   parseAdminAction,
   parseStatus,
@@ -29,10 +32,60 @@ import {
   stepsFor,
 } from "@/lib/ehrenamtsbonus-followup";
 import { getMemberProfileByUserId } from "@/lib/member-profiles";
+import { logActivity } from "@/lib/activity-log";
 import { can } from "@/lib/access/access";
 import { loadUserAccess } from "@/lib/access/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseRouteClient } from "@/lib/supabase/route";
+
+const ACTION_LABEL = {
+  approve: "angenommen",
+  reject: "abgelehnt",
+  cancel: "storniert",
+} as const;
+
+/** Ein Eintrag pro Entscheidung bzw. Wiederholung; ein fehlgeschlagener
+ *  Folgeschritt (Campai-Pause, Nachricht, Aufgaben) macht ihn zum Fehler. */
+const logDecision = ({
+  actor,
+  request,
+  action,
+  campaiSync,
+  retry = false,
+}: {
+  actor: Parameters<typeof logActivity>[0]["actor"];
+  request: EhrenamtsbonusRequest;
+  action: keyof typeof ACTION_LABEL;
+  campaiSync: EhrenamtsbonusCampaiSync | null;
+  retry?: boolean;
+}) => {
+  const failed = Object.values(campaiSync ?? {}).some(
+    (step) => step?.status === "error",
+  );
+  logActivity({
+    actor,
+    area: "ehrenamtsbonus",
+    action: retry ? "ehrenamtsbonus.retry" : `ehrenamtsbonus.${action}`,
+    status: failed ? "error" : "ok",
+    summary: async () => {
+      const member = await getMemberProfileByUserId(
+        createSupabaseAdminClient(),
+        request.userId,
+      ).catch(() => null);
+      return [
+        retry
+          ? "Folgeschritte wiederholt"
+          : `Ehrenamtsbonus ${ACTION_LABEL[action]}`,
+        member?.campaiName ?? null,
+        BONUS_OPTION_LABELS[request.requestedOption],
+        `ab ${request.validFrom}`,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    },
+    detail: { antrag: request.id, ...(campaiSync ? { campaiSync } : {}) },
+  });
+};
 
 export const POST = async (
   request: NextRequest,
@@ -58,7 +111,7 @@ export const POST = async (
   >;
 
   if (body.decision === "retry") {
-    return retry(id, body.steps, data.user.id);
+    return retry(id, body.steps, data.user);
   }
 
   const action = parseAdminAction(body.decision);
@@ -184,6 +237,9 @@ export const POST = async (
         actorId: data.user.id,
       })
     : null;
+  if (mapped) {
+    logDecision({ actor: data.user, request: mapped, action, campaiSync });
+  }
 
   return NextResponse.json({
     request: mapped ? { ...mapped, campaiSync } : null,
@@ -193,7 +249,12 @@ export const POST = async (
 };
 
 /** Wiederholt fehlgeschlagene Folgeschritte einer Entscheidung. */
-const retry = async (id: string, rawSteps: unknown, actorId: string) => {
+const retry = async (
+  id: string,
+  rawSteps: unknown,
+  actor: { id: string; email?: string | null; user_metadata?: Record<string, unknown> },
+) => {
+  const actorId = actor.id;
   const adminClient = createSupabaseAdminClient();
   const { data: row, error } = await adminClient
     .from(EHRENAMTSBONUS_TABLE)
@@ -238,5 +299,6 @@ const retry = async (id: string, rawSteps: unknown, actorId: string) => {
     actorId,
     only: steps,
   });
+  logDecision({ actor, request, action, campaiSync, retry: true });
   return NextResponse.json({ campaiSync });
 };

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+import { logResult } from "@/lib/activity-log";
 import {
   costCenterForbiddenResponse,
   forbiddenResponse,
@@ -224,6 +225,11 @@ const buildPayload = (
   return payload;
 };
 
+const euro = (cents: number) =>
+  new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(
+    cents / 100,
+  );
+
 export const handleCashReceipt = async (
   request: NextRequest,
   direction: CashReceiptDirection,
@@ -232,6 +238,22 @@ export const handleCashReceipt = async (
   if (!routeAccess.ok) {
     return routeAccess.response;
   }
+
+  const kind = direction === "revenue" ? "Einnahme" : "Ausgabe";
+  let summary = kind;
+  const log = (entry: {
+    ok: boolean;
+    warnings?: (string | undefined)[];
+    campaiRef?: string | null;
+    detail?: unknown;
+  }) =>
+    logResult({
+      actor: routeAccess.user,
+      area: "buchung",
+      action: `${direction}.create`,
+      summary,
+      ...entry,
+    });
 
   try {
     const config = loadCampaiConfig();
@@ -263,6 +285,13 @@ export const handleCashReceipt = async (
         : costCenterForbiddenResponse();
     }
     const positionAccount = receipt.positionAccount ?? defaultPositionAccount;
+    summary = [
+      `${receipt.transferCostCenter2 !== null ? "Umbuchung" : kind} ${euro(receipt.amount)}`,
+      receipt.counterpartyName,
+      receipt.description,
+    ]
+      .filter(Boolean)
+      .join(" · ");
 
     if (direction === "revenue") {
       const debtorAddressValidation = await validateDebtorAddressForAmount({
@@ -272,6 +301,7 @@ export const handleCashReceipt = async (
       });
 
       if (!debtorAddressValidation.ok) {
+        log({ ok: false, detail: { error: debtorAddressValidation.error } });
         return NextResponse.json(
           { error: debtorAddressValidation.error },
           { status: debtorAddressValidation.status },
@@ -291,6 +321,10 @@ export const handleCashReceipt = async (
     // Sonst ist ein fehlender Anhang nur eine Warnung. Den Eigenbeleg kann
     // aber niemand nachreichen, deshalb entsteht ohne ihn keine Buchung.
     if (body.requireReceiptFile === true && !upload.receiptFileId) {
+      log({
+        ok: false,
+        detail: { error: "Eigenbeleg-Upload fehlgeschlagen", upload: upload.uploadWarning },
+      });
       return NextResponse.json(
         {
           error:
@@ -322,6 +356,10 @@ export const handleCashReceipt = async (
 
     if (!response.ok) {
       const errorBody = await response.text();
+      log({
+        ok: false,
+        detail: { campaiStatus: response.status, campaiError: errorBody, payload },
+      });
       return NextResponse.json(
         {
           error: errorBody || "Campai request failed.",
@@ -363,6 +401,7 @@ export const handleCashReceipt = async (
       noteWarning,
       paymentWarning,
     ].filter(Boolean);
+    log({ ok: true, warnings, campaiRef: receiptId });
 
     return NextResponse.json({
       id: receiptId,
@@ -372,6 +411,7 @@ export const handleCashReceipt = async (
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
+    log({ ok: false, detail: { error: message } });
     return NextResponse.json({ error: message }, { status: 500 });
   }
 };

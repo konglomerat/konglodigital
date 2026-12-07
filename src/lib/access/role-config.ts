@@ -14,6 +14,8 @@ export const PERMISSIONS = [
   "access.manage",
   /** Campai-Mitgliederkontakte einsehen. */
   "contacts.manage",
+  /** Aktivitätslog: wer was ausgelöst hat und ob es in Campai ankam. */
+  "activity.view",
   "ehrenamtsbonus.manage",
   /** Mitgliedsanträge prüfen, annehmen und neue Mitglieder in Campai anlegen. */
   "members.onboarding",

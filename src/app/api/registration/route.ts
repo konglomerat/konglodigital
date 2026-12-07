@@ -13,6 +13,7 @@
 import { after, NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+import { logActivity } from "@/lib/activity-log";
 import {
   readRegistrationInput,
   type RegistrationErrors,
@@ -106,6 +107,7 @@ export const POST = async (request: NextRequest) => {
     ...(directDebit && sepaSignature ? { sepaSignature } : {}),
   };
 
+  const applicant = `${data.firstName} ${data.lastName}`.trim();
   let application;
   try {
     application = await insertApplication(
@@ -114,6 +116,14 @@ export const POST = async (request: NextRequest) => {
     );
   } catch (error) {
     console.error("[registration] Antrag nicht gespeichert", error);
+    logActivity({
+      actorName: applicant,
+      area: "antrag",
+      action: "application.submit",
+      status: "error",
+      summary: `Mitgliedsantrag von ${applicant} nicht gespeichert`,
+      detail: { error },
+    });
     return fail(
       502,
       "Der Antrag konnte nicht gespeichert werden. Bitte versuche es später noch einmal.",
@@ -123,11 +133,24 @@ export const POST = async (request: NextRequest) => {
   // Der Campai-Kontakt (Typ Adresse, Tag „Mitgliedsantrag") entsteht gleich,
   // wie beim Papierantrag. Fällt Campai aus, bleibt der Antrag trotzdem
   // gespeichert — den Kontakt holen Rückfrage, Annehmen oder Ablehnen nach.
+  let contactError: unknown = null;
   try {
     application = await registerApplicant(application, workflowDeps);
   } catch (error) {
+    contactError = error;
     console.error("[registration] Campai-Kontakt nicht angelegt", error);
   }
+  logActivity({
+    actorName: applicant,
+    area: "antrag",
+    action: "application.submit",
+    status: contactError ? "warning" : "ok",
+    summary: `Mitgliedsantrag ${application.number} von ${applicant}`,
+    campaiRef: application.campai.contactId ?? null,
+    detail: contactError
+      ? { warnings: ["Campai-Kontakt nicht angelegt – holt der nächste Workflow-Schritt nach"], error: contactError }
+      : undefined,
+  });
   const registered = application;
 
   // Die Mails dürfen den Antrag nicht scheitern lassen — er liegt schon in

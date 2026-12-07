@@ -1,3 +1,4 @@
+import type { User } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
@@ -12,7 +13,7 @@ import { createSupabaseRouteClient } from "@/lib/supabase/route";
  */
 export const authorizeApplications = async (
   request: NextRequest,
-): Promise<{ actor: string } | { response: NextResponse }> => {
+): Promise<{ actor: string; user: User } | { response: NextResponse }> => {
   const { supabase } = createSupabaseRouteClient(request);
   const { data, error } = await supabase.auth.getUser();
   if (error || !data.user) {
@@ -23,7 +24,7 @@ export const authorizeApplications = async (
   }
   // Das eigene Profil darf die Session lesen.
   const profile = await getMemberProfileByUserId(supabase, data.user.id).catch(() => null);
-  return { actor: profile?.campaiName || data.user.email || "Vorstand" };
+  return { actor: profile?.campaiName || data.user.email || "Vorstand", user: data.user };
 };
 
 /** Supabase-Fehler sind keine `Error`-Instanzen, tragen aber eine `message`. */

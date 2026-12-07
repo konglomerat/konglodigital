@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+import { logResult } from "@/lib/activity-log";
 import { extractReceiptCostCenters } from "@/lib/access/campai-receipt-cost-centers";
 import {
   costCenterForbiddenResponse,
@@ -77,12 +78,31 @@ export const POST = async (
       headers,
       body: JSON.stringify({ tags }),
     });
+    const summary = `Tags an Beleg ${typeof receipt.receiptNumber === "string" ? receipt.receiptNumber : receiptId}: ${tags.join(", ") || "keine"}`;
     if (!response.ok) {
+      const errorBody = await response.text();
+      logResult({
+        actor: routeAccess.user,
+        area: "beleg",
+        action: "receipt.tags",
+        summary,
+        campaiRef: receiptId,
+        ok: false,
+        detail: { campaiStatus: response.status, campaiError: errorBody },
+      });
       return NextResponse.json(
-        { error: (await response.text()) || "Tags konnten nicht gespeichert werden." },
+        { error: errorBody || "Tags konnten nicht gespeichert werden." },
         { status: response.status },
       );
     }
+    logResult({
+      actor: routeAccess.user,
+      area: "beleg",
+      action: "receipt.tags",
+      summary,
+      campaiRef: receiptId,
+      ok: true,
+    });
 
     const refreshed = await fetch(`${baseUrl}/finance/receipts/${receiptId}`, {
       headers,

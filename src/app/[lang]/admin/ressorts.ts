@@ -79,6 +79,11 @@ const ADMIN_CHILDREN: RessortChild[] = [
     label: "Mitglieder",
     canOpen: (access) => can(access, "contacts.manage"),
   },
+  {
+    href: "/admin/log",
+    label: "Log",
+    canOpen: (access) => can(access, "activity.view"),
+  },
 ];
 
 // Sammelbestellungen werden als Rechnungen in Campai gebucht — wer in der Holz-
@@ -138,7 +143,7 @@ export const RESSORTS: Ressort[] = [
     id: "admin",
     href: "/admin",
     label: "Admin",
-    match: ["/admin", "/admin/users", "/admin/contacts"],
+    match: ["/admin", "/admin/users", "/admin/contacts", "/admin/log"],
     canOpen: canOpenRessort("ressort.admin", ADMIN_CHILDREN),
     children: ADMIN_CHILDREN,
   },

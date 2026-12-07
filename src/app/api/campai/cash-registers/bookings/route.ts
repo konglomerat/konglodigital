@@ -5,6 +5,7 @@ import {
   costCenterForbiddenResponse,
   getBuchhaltungRouteAccess,
 } from "@/lib/access/server";
+import { logResult } from "@/lib/activity-log";
 import { isCostCenterAllowed } from "@/lib/buchhaltung-werkbereiche";
 import { CASH_REGISTER_ACCOUNT_BY_COST_CENTER2 } from "@/lib/campai-cash-register-balances";
 import { loadCampaiConfig } from "@/lib/campai-receipts/config";
@@ -100,6 +101,17 @@ export const POST = async (request: NextRequest) => {
   }
 
   const receiptDate = toIsoDate(body.receiptDate);
+  const summary = `Kasse ${costCenter2} · ${direction === "revenue" ? "Einnahme" : "Ausgabe"} ${new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(amount / 100)} · ${text}`;
+  const log = (ok: boolean, campaiRef: string | null, detail?: unknown) =>
+    logResult({
+      actor: routeAccess.user,
+      area: "barkasse",
+      action: `cash.${direction}`,
+      summary,
+      ok,
+      campaiRef,
+      detail,
+    });
 
   try {
     const config = loadCampaiConfig();
@@ -133,6 +145,7 @@ export const POST = async (request: NextRequest) => {
 
     if (!response.ok) {
       const errorBody = await response.text().catch(() => "");
+      log(false, null, { campaiStatus: response.status, campaiError: errorBody, payload });
       return NextResponse.json(
         { error: errorBody || "Campai hat die Kassenbuchung abgelehnt." },
         { status: response.status },
@@ -142,10 +155,12 @@ export const POST = async (request: NextRequest) => {
     const data = (await response.json().catch(() => ({}))) as {
       _id?: string;
     };
+    log(true, data._id ?? null);
     return NextResponse.json({ id: data._id ?? null });
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Kassenbuchung fehlgeschlagen.";
+    log(false, null, { error: message });
     return NextResponse.json({ error: message }, { status: 500 });
   }
 };

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 import { ALL_SCOPES } from "@/lib/access/access";
+import { logResult } from "@/lib/activity-log";
 import {
 	costCenterForbiddenResponse,
 	forbiddenResponse,
@@ -128,6 +129,20 @@ export const POST = async (request: NextRequest) => {
 		user,
 		memberProfile,
 	});
+	let summary = "Rückerstattung";
+	const log = (entry: {
+		ok: boolean;
+		warnings?: (string | undefined)[];
+		campaiRef?: string | null;
+		detail?: unknown;
+	}) =>
+		logResult({
+			actor: user,
+			area: "erstattung",
+			action: "reimbursement.create",
+			summary,
+			...entry,
+		});
 
 	try {
 		const apiKey = requiredEnv("CAMPAI_API_KEY");
@@ -268,6 +283,13 @@ export const POST = async (request: NextRequest) => {
 			(sum, position) => sum + position.amount,
 			0,
 		);
+		summary = [
+			`Rückerstattung ${new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(totalAmountCents / 100)}`,
+			memberMode ? `an ${empfaengerName}` : "",
+			betreff,
+		]
+			.filter(Boolean)
+			.join(" · ");
 
 		const receiptFileBase64 = compactText(body.receiptFileBase64);
 		const receiptFileName = compactText(body.receiptFileName, "beleg.dat");
@@ -355,6 +377,10 @@ export const POST = async (request: NextRequest) => {
 
 		if (!response.ok) {
 			const errorBody = await response.text();
+			log({
+				ok: false,
+				detail: { campaiStatus: response.status, campaiError: errorBody, payload },
+			});
 			return NextResponse.json(
 				{ error: errorBody || "Campai request failed." },
 				{ status: response.status },
@@ -390,6 +416,7 @@ export const POST = async (request: NextRequest) => {
 		}
 
 		const warnings = [uploadResult.uploadWarning, noteWarning].filter(Boolean);
+		log({ ok: true, warnings, campaiRef: receiptId ?? null });
 
 		return NextResponse.json({
 			id: receiptId ?? null,
@@ -397,6 +424,7 @@ export const POST = async (request: NextRequest) => {
 		});
 	} catch (error) {
 		const message = error instanceof Error ? error.message : "Unknown error";
+		log({ ok: false, detail: { error: message } });
 		return NextResponse.json({ error: message }, { status: 500 });
 	}
 };

@@ -5,7 +5,10 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+import { logActivity } from "@/lib/activity-log";
 import {
+  BONUS_OPTION_LABELS,
+  type BonusOption,
   EHRENAMTSBONUS_TABLE,
   EhrenamtsbonusValidationError,
   blockedMessage,
@@ -98,13 +101,29 @@ export const POST = async (request: NextRequest) => {
     .select()
     .single();
 
+  const summary = `Antrag ${BONUS_OPTION_LABELS[row.requested_option as BonusOption] ?? String(row.requested_option)} ab ${String(row.valid_from)}`;
   if (error) {
+    logActivity({
+      actor: data.user,
+      area: "ehrenamtsbonus",
+      action: "ehrenamtsbonus.request",
+      status: "error",
+      summary,
+      detail: { error: error.message },
+    });
     return NextResponse.json(
       { error: error.message ?? "Antrag konnte nicht gespeichert werden." },
       { status: 400 },
     );
   }
 
+  logActivity({
+    actor: data.user,
+    area: "ehrenamtsbonus",
+    action: "ehrenamtsbonus.request",
+    status: "ok",
+    summary,
+  });
   return NextResponse.json({
     request: mapRequestRow(inserted as Record<string, unknown>),
   });

@@ -1788,6 +1788,37 @@ on conflict (board, name) do nothing;
 alter table public.task_projects enable row level security;
 alter table public.tasks enable row level security;
 
+-- Aktivitätslog unter Verwaltung → Admin → Log: was Verwaltung und Mitglieder
+-- (Selfservice) in konglodigital ausgelöst haben und ob es geklappt hat — vor
+-- allem, ob es in Campai ankam. Die App schreibt nach der Antwort (after()),
+-- damit niemand darauf wartet. Ein Eintrag pro Aktion, nur angehängt.
+create table if not exists public.activity_log (
+  id uuid primary key default gen_random_uuid(),
+  created_at timestamptz not null default now(),
+  actor_user_id uuid references auth.users (id) on delete set null,
+  -- Name zum Zeitpunkt der Aktion, damit gelöschte Konten lesbar bleiben.
+  actor_name text,
+  -- Bereich für den Filter, z. B. 'buchung', 'erstattung', 'tarif'.
+  area text not null,
+  -- Was genau, z. B. 'expense.create', 'tariff.change'.
+  action text not null,
+  status text not null check (status in ('ok', 'warning', 'error')),
+  summary text not null,
+  -- Campai-ID (Beleg, Kontakt) zum Nachschlagen.
+  campai_ref text,
+  -- Fehlermeldung, Campai-Antwort, Warnungen (gekürzt).
+  detail jsonb
+);
+
+create index if not exists activity_log_created_at_idx
+  on public.activity_log (created_at desc);
+create index if not exists activity_log_problems_idx
+  on public.activity_log (created_at desc) where status <> 'ok';
+
+-- Zugriff nur über den Service-Role-Client, nachdem die App activity.view
+-- geprüft hat.
+alter table public.activity_log enable row level security;
+
 -- Altes Rollenmodell: erst ganz am Ende, wenn keine Policy mehr daran hängt.
 drop function if exists public.has_right(text);
 drop table if exists public.user_access;

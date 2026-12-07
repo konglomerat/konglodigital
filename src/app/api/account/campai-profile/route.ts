@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+import { logResult } from "@/lib/activity-log";
 import {
   fetchCampaiContactProfile,
   fetchCampaiDepartments,
@@ -302,10 +303,24 @@ export const POST = async (request: NextRequest) => {
     );
   }
 
+  // Nur Feldnamen ins Log, keine Werte (Adressen, Telefonnummern).
+  const summary = `Profil geändert: ${Object.keys(patch).join(", ")}`;
+  const log = (ok: boolean, detail?: unknown) =>
+    logResult({
+      actor: user,
+      area: "profil",
+      action: "profile.update",
+      summary,
+      campaiRef: contactId,
+      ok,
+      detail,
+    });
+
   try {
     const profile = await updateCampaiContactProfile(contactId, patch);
 
     if (!profile) {
+      log(false, { error: "Campai kennt den verknüpften Kontakt nicht mehr" });
       return NextResponse.json(
         {
           error:
@@ -325,6 +340,7 @@ export const POST = async (request: NextRequest) => {
       });
     }
 
+    log(true);
     return NextResponse.json({ profile, linked: true });
   } catch (updateError) {
     const message =
@@ -344,6 +360,7 @@ export const POST = async (request: NextRequest) => {
         ? "Campai lässt diese Änderung für deinen Kontakt nicht zu. Melde dich bitte beim Vorstand."
         : "Die Änderung konnte nicht an Campai übertragen werden.";
 
+    log(false, { error: message });
     return NextResponse.json({ error: friendly }, { status: 502 });
   }
 };
