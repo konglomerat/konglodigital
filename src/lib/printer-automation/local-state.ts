@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import type { PrinterHistoryJob } from "@/lib/bambu-cloud";
-import type { PhotoBedCheck, PrinterPhotoView } from "./types";
+import type { PhotoBedCheck, PrinterPhotoView, VisionTrigger } from "./types";
 
 // Per-printer snapshots, operator-confirmed logo references, and preparatory choices.
 // Deployments must mount this directory persistently and share it between app instances.
@@ -30,11 +30,28 @@ async function write(file: string, data: unknown) {
   finally { await fs.unlink(temporary).catch(() => {}); }
 }
 
-export type LastPrinterPhoto = { capturedAt: string; source: PrinterPhotoView["source"]; sha256: string; jpeg: string };
+export async function recordVisionUsage(printerId: string, trigger: VisionTrigger, response: {
+  id: string; model: string; status?: string | null;
+  usage?: { input_tokens: number; output_tokens: number } | null;
+}) {
+  const timestamp = new Date().toISOString();
+  const entry = JSON.stringify({ timestamp, printerId, trigger, responseId: response.id, model: response.model,
+    status: response.status, input_tokens: response.usage?.input_tokens ?? null, output_tokens: response.usage?.output_tokens ?? null });
+  try {
+    const directory = path.join(root(), "vision-usage");
+    await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+    await fs.appendFile(path.join(directory, timestamp.slice(0, 10) + ".jsonl"), entry + "\n", { mode: 0o600 });
+  } catch {
+    console.error("Could not persist printer vision usage", entry);
+  }
+}
+
+export type LastPrinterPhoto = { check?: PhotoBedCheck; capturedAt: string; source: PrinterPhotoView["source"]; sha256: string; jpeg: string };
 export async function readLastPrinterPhoto(printerId: string) {
   return read<LastPrinterPhoto>(location(printerId, "photo"), 6 * 1024 * 1024);
 }
-export async function saveLastPrinterPhoto(printerId: string, jpeg: Buffer, capturedAt: string, source: LastPrinterPhoto["source"]) {
+export async function saveLastPrinterPhoto(printerId: string, jpeg: Buffer, capturedAt: string, source: LastPrinterPhoto["source"],
+  assessment?: Pick<PhotoBedCheck, "checkedAt" | "model" | "verdict">) {
   const date = Date.parse(capturedAt);
   if (!Number.isFinite(date) || date > Date.now() + 2_000 || jpeg.length > 4 * 1024 * 1024) throw new Error("Invalid camera snapshot");
   const metadata = await sharp(jpeg, { limitInputPixels: 12_000_000 }).metadata();
@@ -42,8 +59,9 @@ export async function saveLastPrinterPhoto(printerId: string, jpeg: Buffer, capt
   return locked(`photo:${printerId}`, async () => {
     const previous = await readLastPrinterPhoto(printerId);
     if (previous && Date.parse(previous.capturedAt) > date) return;
-    await write(location(printerId, "photo"), { capturedAt, source,
-      sha256: createHash("sha256").update(jpeg).digest("hex"), jpeg: jpeg.toString("base64") } satisfies LastPrinterPhoto);
+    const sha256 = createHash("sha256").update(jpeg).digest("hex");
+    await write(location(printerId, "photo"), { capturedAt, source, sha256,
+      ...(assessment && { check: { ...assessment, capturedAt, imageHash: sha256 } }), jpeg: jpeg.toString("base64") } satisfies LastPrinterPhoto);
   });
 }
 
@@ -73,7 +91,7 @@ export async function savePhotoBedCheck(printerId: string, check: PhotoBedCheck)
 export async function readPrinterPhotoView(printerId: string): Promise<PrinterPhotoView | null> {
   const photo = await readLastPrinterPhoto(printerId);
   if (!photo) return null;
-  const check = await readPhotoBedCheck(printerId);
+  const check = photo.check ?? await readPhotoBedCheck(printerId);
   return { capturedAt: photo.capturedAt, source: photo.source, sha256: photo.sha256,
     url: `/api/admin/printer-automation/photo?printerId=${encodeURIComponent(printerId)}&format=image&v=${photo.sha256}`,
     check: check?.imageHash === photo.sha256 && check.capturedAt === photo.capturedAt ? check : null };

@@ -14,6 +14,7 @@ import sharp from 'sharp';
 
 function compile(file, mocks = {}, globals = {}, extraSource = '') {
   const exports = {};
+  if (file.endsWith('/print-monitor.ts')) mocks['./local-state'] ??= { recordVisionUsage: async () => {} };
   if (file.endsWith('/print-monitor.ts')) mocks['./telegram-status'] ??= { syncTelegramCards: async () => {} };
   if (file.endsWith('/print-monitor.ts')) mocks['./production-observer'] ??= { recordFinishedPrint: async () => {}, syncProductionHistory: async () => {} };
   const source = ts.transpileModule(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8') + extraSource, {
@@ -337,6 +338,17 @@ test('history drafts and photos persist privately per printer; changed selection
     await store.saveLastPrinterPhoto('p1', jpeg, iso(now + 1_000), 'camera-service');
     assert.equal(await store.savePhotoBedCheck('p1', check), false);
     assert.equal((await store.readPrinterPhotoView('p1')).check, null);
+    await store.saveLastPrinterPhoto('p1', jpeg, iso(now + 2000), 'camera-service', { checkedAt: iso(now + 2000), model: 'test', verdict: empty });
+    const workerPhoto = await makeStore().readPrinterPhotoView('p1');
+    assert.equal(workerPhoto.check.imageHash, workerPhoto.sha256);
+    assert.equal(workerPhoto.check.capturedAt, workerPhoto.capturedAt);
+    assert.equal(workerPhoto.check.verdict.state, 'empty');
+    await Promise.all(['worker', 'dashboard', 'clearance', 'print-monitor'].map((trigger, i) =>
+      store.recordVisionUsage('p' + i, trigger, { id: 'response' + i, model: 'test', status: 'completed', usage: { input_tokens: 123, output_tokens: 4 } })));
+    const usageDir = path.join(directory, 'vision-usage');
+    const entries = (await fs.readFile(path.join(usageDir, (await fs.readdir(usageDir))[0]), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(entries.sort((a, b) => a.printerId.localeCompare(b.printerId)).map(e => [e.printerId, e.trigger, e.input_tokens, e.output_tokens]),
+      ['worker', 'dashboard', 'clearance', 'print-monitor'].map((trigger, i) => ['p' + i, trigger, 123, 4]));
     await assert.rejects(store.saveLastPrinterPhoto('p1', jpeg, 'invalid', 'cloud-test'), /Invalid/);
     for (const name of await fs.readdir(directory)) assert.equal((await fs.stat(path.join(directory, name))).mode & 0o077, 0);
   } finally { await fs.rm(directory, { recursive: true, force: true }); }
@@ -535,12 +547,16 @@ test('page and worker enforce access even when middleware is bypassed', async ()
 });
 
 test('runner never dispatches in test mode or after stale status, revoked rights, failed vision or a lost lease', async () => {
-  for (const scenario of ['position', 'position-again', 'position-pending', 'position-busy', 'position-unknown', 'material-missing', 'material-changed', 'file-mismatch', 'observe', 'stale', 'revoked', 'vision-error', 'lease-lost', 'changed-config', 'good', 'ambiguous', 'waiting-start']) {
+  for (const scenario of ['backoff', 'occupied-again', 'position', 'position-again', 'position-pending', 'position-busy', 'position-unknown', 'material-missing', 'material-changed', 'file-mismatch', 'observe', 'stale', 'revoked', 'vision-error', 'lease-lost', 'changed-config', 'good', 'ambiguous', 'waiting-start']) {
     const time = Date.now(); let dispatched = 0; const patches = []; let reserved = false;
     const a = { ...automation, printer_id: 'p1', template_id: 't1', mode: scenario === 'observe' ? 'observe' : 'armed',
       phase: scenario === 'waiting-start' ? 'awaiting_start' : 'watching', remaining_runs: 1, authorized_by: 'admin', revision: 1,
       idle_since: iso(time - types.IDLE_MS), last_observed_at: iso(time - 30_000), clear_since: iso(time - 30_000),
       last_image_hash: 'old', last_verdict: empty, dispatched_at: iso(time), last_run_id: 'previous' };
+    if (['occupied-again', 'backoff'].includes(scenario)) Object.assign(a, { last_verdict: { ...empty, state: 'occupied', occupiedChecks: 1 },
+      clear_since: null, last_image_at: iso(time - (scenario === 'backoff' ? 5000 : 60_000)) });
+    const photos = [];
+    let captures = 0;
     const positioning = scenario.startsWith('position');
     if (scenario === 'position-again') a.camera_position = 'done:previous:1';
     if (scenario === 'position-pending') a.camera_position = 'pending:previous:1';
@@ -562,20 +578,30 @@ test('runner never dispatches in test mode or after stale status, revoked rights
       },
     };
     const runner = compile('src/lib/printer-automation/runner.ts', {
-      './local-state': { savePhotoBedCheck: async () => true },
+      './local-state': { saveLastPrinterPhoto: async (...args) => { photos.push(args); } },
       './print-monitor': {},
       'node:crypto': { randomUUID }, '@/lib/bambu-cloud': { fetchPrintersFromCloud: async () => [++fetches > 1 && scenario === 'material-changed' ? { ...live, materialInventory: undefined } : fetches > 1 && scenario === 'position-busy' ? { ...live, status: 'printing' } : live] },
       '@/lib/access/access': accessChecks,
       '@/lib/access/server': { loadAccessOf: async () => accessForRoles(scenario === 'revoked' ? [] : ['admin']) },
       '@/lib/supabase/admin': { createSupabaseAdminClient: () => db }, './decision': decisions, './types': types,
       './material': materials, './templates': templates,
-      './vision': { inspectPrinterBed: async () => { if (scenario === 'vision-error') throw new Error('down'); return positioning ? { ...empty, state: 'uncertain', cameraView: 'clearTravel' } : empty; } },
+      './vision': { printerBedVisionModel: () => 'test', inspectPrinterBed: async (_jpeg, id, trigger) => { assert.equal(id, 'p1'); assert.equal(trigger, 'worker'); if (scenario === 'occupied-again') return { ...empty, state: 'occupied' }; if (scenario === 'vision-error') throw new Error('down'); return positioning ? { ...empty, state: 'uncertain', cameraView: 'clearTravel' } : empty; } },
       './bridge': { getBridgeHealth: async () => ({ connected: true, printers: [{ id: 'p1', camera: true, canStart: true, canPosition: positioning }] }),
-        capturePrinterImage: async () => ({ jpeg: Buffer.from('image'), hash: 'new', capturedAt: iso(time) }),
+        capturePrinterImage: async (_id, source) => { captures++; assert.equal(source, 'worker'); return { jpeg: Buffer.from('image'), hash: 'new', capturedAt: iso(time) }; },
         positionForCamera: async () => { moves++; assert.equal(patches.at(-1).camera_position, 'pending:previous:1'); return scenario === 'position-unknown' ? 'unknown' : 'accepted'; },
         dispatchPrint: async () => { assert.equal(reserved, true); dispatched++; if (scenario === 'ambiguous') throw new Error('timeout'); return 'accepted'; } },
     }, { process: { env: { PRINTER_AUTOMATION_LIVE_ENABLED: 'true' } } });
     const result = await runner.runAutomationTick();
+    if (scenario === 'backoff') {
+      assert.equal(result[0].result, 'waiting-occupied');
+      assert.equal(captures, 0);
+      assert.ok(patches.some(p => p.last_observed_at === live.statusObservedAt && p.clear_since === null));
+    }
+    if (scenario === 'occupied-again') {
+      assert.equal(photos.length, 1);
+      assert.equal(photos[0][4].verdict.state, 'occupied');
+      assert.ok(patches.some(p => p.last_verdict?.occupiedChecks === 2));
+    }
     assert.equal(moves, ['position', 'position-unknown'].includes(scenario) ? 1 : 0, scenario);
     if (scenario === 'position') assert.ok(patches.some(p => p.camera_position === 'done:previous:1' && p.camera_settle_until));
     if (['position-pending', 'position-unknown'].includes(scenario)) assert.ok(patches.some(p => p.mode === 'off' && p.phase === 'blocked'));
@@ -584,6 +610,16 @@ test('runner never dispatches in test mode or after stale status, revoked rights
     if (['material-changed', 'file-mismatch'].includes(scenario)) assert.equal(result[0].result, 'material-recheck-failed');
     assert.equal(dispatched, ['good', 'ambiguous'].includes(scenario) ? 1 : 0, scenario);
     if (scenario === 'ambiguous') assert.ok(patches.some(p => p.mode === 'off' && p.phase === 'blocked'));
+  }
+});
+
+test('occupied checks wait one, two, then five minutes, including after a worker restart', () => {
+  for (const [occupiedChecks, minutes] of [[undefined, 1], [1, 1], [2, 2], [3, 5], [4, 5]]) {
+    const saved = { last_image_at: iso(now), last_verdict: { ...empty, state: 'occupied', occupiedChecks } };
+    assert.equal(decisions.occupiedCheckDueAt(JSON.parse(JSON.stringify(saved))), now + minutes * 60_000);
+  }
+  for (const verdict of [null, empty, { ...empty, state: 'uncertain' }]) {
+    assert.equal(decisions.occupiedCheckDueAt({ last_image_at: iso(now), last_verdict: verdict }), 0);
   }
 });
 
@@ -613,7 +649,8 @@ test('photo checks deduplicate concurrent requests, persist results and reject r
       readLastPrinterPhoto: async () => photo, readPhotoBedCheck: async () => saved,
       savePhotoBedCheck: async (id, check) => { writes++; if (replaced) return false; saved = check; return true; },
     },
-    './vision': { printerBedVisionModel: () => 'test', inspectPrinterBed: async bytes => {
+    './vision': { printerBedVisionModel: () => 'test', inspectPrinterBed: async (bytes, id, trigger) => {
+      assert.equal(id, 'p1'); assert.equal(trigger, 'dashboard');
       calls++; assert.equal(bytes.toString(), 'jpeg'); if (fail) throw new Error('secret upstream details'); return empty;
     } },
   }, { process: { env: { OPENAI_API_KEY: 'test' } } });
@@ -622,7 +659,12 @@ test('photo checks deduplicate concurrent requests, persist results and reject r
   await checkSavedPrinterPhoto('p1', 'hash');
   assert.equal(calls, 1);
   await assert.rejects(checkSavedPrinterPhoto('p1', 'wrong'), e => e.status === 409);
-  saved = null; replaced = true;
+  photo.check = saved;
+  saved = null;
+  assert.equal(await checkSavedPrinterPhoto('p1', 'hash'), photo.check);
+  assert.equal(calls, 1);
+  delete photo.check;
+  replaced = true;
   await assert.rejects(checkSavedPrinterPhoto('p1', 'hash'), e => e.status === 409);
   fail = true;
   await assert.rejects(checkSavedPrinterPhoto('p1', 'hash'), e => e.status === 503 && !e.message.includes('secret'));
@@ -632,24 +674,26 @@ test('photo checks deduplicate concurrent requests, persist results and reject r
 
 test('OpenAI vision sends the camera image and rejects incomplete or malformed decisions', async () => {
   let result = { status: 'completed', output_text: JSON.stringify(empty) }; let input;
+  const usage = [];
   const vision = compile('src/lib/printer-automation/vision.ts', {
     sharp: { default: sharp },
-    './local-state': { readPlateLogoReference: async id => id === 'right' ? Buffer.from('logo') : null },
+    './local-state': { recordVisionUsage: async (...args) => usage.push(args), readPlateLogoReference: async id => id === 'right' ? Buffer.from('logo') : null },
     '@/lib/openai': { createOpenAIClient: () => ({ responses: { create: async value => { input = value; return result; } } }) },
   }, { process: { env: {} } });
   const frame = value => sharp({ create: { width: 100, height: 80, channels: 3, background: { r: value, g: value, b: value } } }).jpeg().toBuffer();
   const bright = await frame(170), dark = await frame(20);
   const url = bytes => 'data:image/jpeg;base64,' + bytes.toString('base64');
-  assert.equal((await vision.inspectPrinterBed(bright, 'other')).state, 'empty');
+  assert.equal((await vision.inspectPrinterBed(bright, 'other', 'worker')).state, 'empty');
   assert.equal(input.store, false);
   assert.equal(input.input[1].content[0].image_url, url(bright));
   assert.equal(input.input[1].content.length, 1);
-  await vision.inspectPrinterBed(bright, 'right');
+  await vision.inspectPrinterBed(bright, 'right', 'worker');
   assert.deepEqual(Array.from(input.input[1].content.filter(part => part.type === 'input_image'), part => part.image_url),
     ['data:image/jpeg;base64,bG9nbw==', url(bright)]);
-  await vision.inspectPrinterBed(dark, 'right');
+  await vision.inspectPrinterBed(dark, 'right', 'worker');
   const photos = input.input[1].content.filter(part => part.type === 'input_image');
   assert.equal(photos.length, 3);
+  assert.ok(photos.every(photo => photo.detail === 'low'));
   assert.equal(photos[1].image_url, url(dark));
   const lifted = sharp(Buffer.from(photos[2].image_url.split(',')[1], 'base64'));
   assert.equal((await lifted.metadata()).width, 100);
@@ -657,7 +701,8 @@ test('OpenAI vision sends the camera image and rejects incomplete or malformed d
   assert.ok((await lifted.stats()).channels[0].mean > 50);
   for (const bad of [{ status: 'incomplete', output_text: JSON.stringify(empty) }, { status: 'completed', output_text: '{' },
     ...[{ confidence: 2 }, { fullBedVisible: 'true' }, { state: 'clear' }].map(patch => ({ status: 'completed', output_text: JSON.stringify({ ...empty, ...patch }) }))]) {
-    result = bad; await assert.rejects(vision.inspectPrinterBed(bright, 'other'));
+    result = bad; await assert.rejects(vision.inspectPrinterBed(bright, 'other', 'worker'));
+    assert.deepEqual(usage.at(-1), ['other', 'worker', bad]);
   }
 });
 
@@ -865,6 +910,7 @@ test('camera monitor checks only live prints and retries the matching Telegram p
       { ...printer, id: 'stale', status: 'printing', statusObservedAt: new Date(0).toISOString() },
     ] },
     '@/lib/openai': { createOpenAIClient: () => ({ responses: { create: async request => {
+      assert.equal(request.input[1].content[0].detail, 'low');
       assert.equal(request.input[0].content.includes('Y-Achse'), model.includes('A1'));
       assert.deepEqual([...request.text.format.schema.properties.observation.enum], ['normal', 'poor_visibility', 'uncertain', 'spaghetti', 'detached_part', 'shifted_layers']);
       return { status: 'completed', output_text: JSON.stringify({ observation, reason: 'Bildbefund' }) };
@@ -1020,7 +1066,7 @@ test('a completed series run notifies the Telegram topic once while waiting for 
   };
   let reported = {};
   const runner = compile('src/lib/printer-automation/runner.ts', {
-      './local-state': { savePhotoBedCheck: async () => true },
+      './local-state': { saveLastPrinterPhoto: async () => {} },
     'node:crypto': { randomUUID, createHash }, '@/lib/bambu-cloud': { fetchPrintersFromCloud: async () => [
       { ...printer, name: 'P2S rechts', finishedJobName: 'konglo-' + a.last_run_id, nativeDetection: { findings: ['Fremdkörper auf der Druckplatte'] }, statusObservedAt: iso(Date.now()), ...reported }] },
     '@/lib/access/access': accessChecks, '@/lib/access/server': { loadAccessOf: async () => accessForRoles(['admin']) },

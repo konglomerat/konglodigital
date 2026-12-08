@@ -18,6 +18,8 @@ export type BedVerdict = {
   reason: string;
 };
 
+export type VisionTrigger = "worker" | "clearance" | "dashboard" | "print-monitor";
+
 export type PhotoBedCheck = {
   imageHash: string;
   capturedAt: string;
@@ -68,7 +70,7 @@ export type Automation = {
   clear_since: string | null;
   last_image_hash: string | null;
   last_image_at: string | null;
-  last_verdict: BedVerdict | null;
+  last_verdict: (BedVerdict & { occupiedChecks?: number }) | null;
   last_message: string;
   last_run_id: string | null;
   dispatched_at: string | null;

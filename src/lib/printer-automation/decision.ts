@@ -28,6 +28,22 @@ export function observeIdle(automation: Automation, printer: BambuPrinter | unde
   return { idleSince, ready: observed - Date.parse(idleSince) >= IDLE_MS };
 }
 
+const occupiedDelays = [60_000, 120_000, 300_000];
+function occupiedCheckCount(automation: Automation) {
+  if (automation.last_verdict?.state !== "occupied") return 0;
+  return Math.min(occupiedDelays.length, Math.max(1, automation.last_verdict.occupiedChecks ?? 1));
+}
+
+export function recordBedVerdict(automation: Automation, verdict: BedVerdict) {
+  if (verdict.state !== "occupied") return verdict;
+  return { ...verdict, occupiedChecks: Math.min(occupiedDelays.length, occupiedCheckCount(automation) + 1) };
+}
+
+export function occupiedCheckDueAt(automation: Automation) {
+  const count = occupiedCheckCount(automation);
+  return count ? Date.parse(automation.last_image_at ?? "") + occupiedDelays[count - 1] : 0;
+}
+
 export function isClearBed(verdict: BedVerdict) {
   return verdict.state === "empty" && Number.isFinite(verdict.confidence)
     && verdict.confidence >= 0.95 && verdict.confidence <= 1

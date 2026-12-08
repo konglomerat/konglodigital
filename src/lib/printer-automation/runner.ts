@@ -1,18 +1,32 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { fetchPrintersFromCloud } from "@/lib/bambu-cloud";
 import type { BambuPrinter } from "@/lib/bambu";
 import { can } from "@/lib/access/access";
 import { loadAccessOf } from "@/lib/access/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { capturePrinterImage, dispatchPrint, positionForCamera, getBridgeHealth } from "./bridge";
-import { confirmClearBed, isFreshIdle, isFreshPrinterState, normalizePrinterModel, needsCameraPosition, observeIdle } from "./decision";
+import { confirmClearBed, isFreshIdle, isFreshPrinterState, normalizePrinterModel, needsCameraPosition, observeIdle, occupiedCheckDueAt, recordBedVerdict } from "./decision";
 import { notifySeriesClearance } from "./print-monitor";
-import { savePhotoBedCheck } from "./local-state";
+import { saveLastPrinterPhoto } from "./local-state";
 import { inspectPrinterBed, printerBedVisionModel } from "./vision";
-import { AUTOMATION_BUCKET, MAX_IMAGE_AGE_MS, type Automation, type PrintTemplate } from "./types";
+import { AUTOMATION_BUCKET, MAX_IMAGE_AGE_MS, type Automation, type PhotoBedCheck, type PrintTemplate } from "./types";
 
 import { colorMatches, DEFAULT_MATERIAL, parseMaterialRequirement, selectMaterial } from "./material";
 import { plateMaterial, validatePrintMaterial } from "./templates";
+
+async function inspectFreshBed(printerId: string, trigger: "worker" | "clearance", canPosition = false) {
+  const image = await capturePrinterImage(printerId, "worker");
+  let assessment: Pick<PhotoBedCheck, "model" | "checkedAt" | "verdict"> | undefined;
+  try {
+    const verdict = await inspectPrinterBed(image.jpeg, printerId, trigger, canPosition);
+    assessment = { verdict, model: printerBedVisionModel(), checkedAt: new Date().toISOString() };
+    return { image, verdict };
+  } finally {
+    // Publish the frame and its verdict together so the dashboard cannot race the worker analysis.
+    await saveLastPrinterPhoto(printerId, image.jpeg, image.capturedAt, "camera-service", assessment)
+      .catch(() => console.error("Could not save worker camera photo", printerId));
+  }
+}
 
 async function deliverClearanceNotice(db: ReturnType<typeof createSupabaseAdminClient>, automation: Automation, token: string, name: string) {
   if (automation.clearance_notice_revision !== automation.revision || !automation.last_run_id
@@ -119,16 +133,11 @@ export async function runAutomationTick() {
       }
       if (Date.parse(automation.camera_settle_until ?? "") > now) return { printerId, result: "camera-settling" };
       if (automation.clearance_check === `pending:${checkKey}` && printer?.status === "idle" && isFreshPrinterState(printer, now)) {
-        const image = await capturePrinterImage(printerId);
-        const verdict = await inspectPrinterBed(image.jpeg, printerId);
-        const saved = await save({ clearance_check: `checked:${checkKey}`, idle_since: idle.idleSince,
+        const { image, verdict } = await inspectFreshBed(printerId, "clearance");
+        await save({ clearance_check: `checked:${checkKey}`, idle_since: idle.idleSince,
           last_observed_at: idle.idleSince ? printer.statusObservedAt! : null, clear_since: null,
           last_image_at: image.capturedAt, last_image_hash: image.hash, last_verdict: verdict,
           last_message: `Kameraprüfung nach dem Abräumen: ${verdict.reason}` });
-        if (saved) await savePhotoBedCheck(printerId, {
-          imageHash: createHash("sha256").update(image.jpeg).digest("hex"), capturedAt: image.capturedAt,
-          checkedAt: new Date().toISOString(), model: printerBedVisionModel(), verdict,
-        }).catch(() => {});
         return { printerId, result: "clearance-checked" };
       }
       if (!idle.ready) {
@@ -148,11 +157,14 @@ export async function runAutomationTick() {
         await save({ clear_since: null, last_verdict: null, last_observed_at: printer!.statusObservedAt!, last_message: "Kamera-Verbindung fehlt. Kein Start möglich." });
         return { printerId, result: "camera-unavailable" };
       }
-      const image = await capturePrinterImage(printerId);
+      if (now < occupiedCheckDueAt(automation)) {
+        await save({ last_observed_at: printer!.statusObservedAt!, clear_since: null });
+        return { printerId, result: "waiting-occupied" };
+      }
       const canPosition = !!capability.canPosition && automation.mode === "armed" && !automation.series_paused
         && process.env.PRINTER_AUTOMATION_LIVE_ENABLED === "true" && normalizePrinterModel(printer!.model) === "A1MINI"
         && automation.camera_position !== `done:${checkKey}`;
-      const verdict = await inspectPrinterBed(image.jpeg, printerId, canPosition);
+      const { image, verdict } = await inspectFreshBed(printerId, "worker", canPosition);
       if (canPosition && verdict.state === "uncertain" && Date.now() - Date.parse(image.capturedAt) < MAX_IMAGE_AGE_MS) {
         const latest = (await fetchPrintersFromCloud()).find(p => p.id === printerId);
         if (latest && needsCameraPosition(automation, latest, verdict, Date.now())) {
@@ -174,7 +186,8 @@ export async function runAutomationTick() {
       }
       const clear = confirmClearBed(automation, verdict, image, Date.now());
       const saved = await save({ idle_since: idle.idleSince, last_observed_at: printer!.statusObservedAt!,
-        clear_since: clear.clearSince, last_image_hash: image.hash, last_image_at: image.capturedAt, last_verdict: verdict,
+        clear_since: clear.clearSince, last_image_hash: image.hash, last_image_at: image.capturedAt,
+        last_verdict: recordBedVerdict(automation, verdict),
         last_message: clear.ready ? "Druckbett zweimal als frei erkannt." : clear.clearSince ? "Erstes freies Bild. Warte auf eine zweite aktuelle Aufnahme." : canPosition && verdict.cameraView === "limitedTravel" && verdict.state === "uncertain"
           ? `${verdict.reason} Fahrweg verdeckt. ${automation.last_run_id ? "Nach dem Abräumen in Telegram bestätigen." : "Bitte die Platte am Drucker in Kamerasicht bringen."}` : verdict.reason });
       if (!saved || !clear.ready) return { printerId, result: "checked" };

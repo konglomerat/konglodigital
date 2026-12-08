@@ -25,14 +25,12 @@ export default function LastPhoto({ printerId, name, refreshedAt, canCapture, no
   const [imageFailed, setImageFailed] = useState(false);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState("");
-  const attempted = useRef("");
   const pending = useRef(false);
   const requestVersion = useRef(0);
   const capturedAt = snapshot?.status === "done" ? snapshot.capturedAt : undefined;
   const checkPhoto = useCallback(async (target: PrinterPhotoView) => {
     if (pending.current) return;
     pending.current = true;
-    attempted.current = `${target.sha256}:${target.capturedAt}`;
     setChecking(true); setCheckError("");
     try {
       const { check } = await automationApi<{ check: PhotoBedCheck }>(`/photo/check?printerId=${encodeURIComponent(printerId)}&hash=${target.sha256}`, { method: "POST" });
@@ -52,9 +50,6 @@ export default function LastPhoto({ printerId, name, refreshedAt, canCapture, no
       .catch(() => { if (!controller.signal.aborted) { setError("Letztes Kamerafoto konnte nicht geladen werden."); setLoaded(true); } });
     return () => controller.abort();
   }, [printerId, refreshedAt, capturedAt]);
-  useEffect(() => {
-    if (photo && photo.source !== "manual-snapshot" && !photo.check && !checking && attempted.current !== `${photo.sha256}:${photo.capturedAt}`) void checkPhoto(photo);
-  }, [photo, checking, checkPhoto]);
   const capture = async () => {
     if (pending.current) return;
     pending.current = true; requestVersion.current++;

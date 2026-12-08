@@ -1,7 +1,7 @@
 import sharp from "sharp";
 import { createOpenAIClient } from "@/lib/openai";
-import { readPlateLogoReference } from "./local-state";
-import type { BedVerdict } from "./types";
+import { readPlateLogoReference, recordVisionUsage } from "./local-state";
+import type { BedVerdict, VisionTrigger } from "./types";
 
 export const printerBedVisionModel = () => process.env.PRINTER_BED_VISION_MODEL || "gpt-4.1";
 
@@ -14,9 +14,9 @@ async function brightenShadows(jpeg: Buffer) {
   return frame.gamma(1, 2.4).jpeg({ quality: 92 }).toBuffer();
 }
 
-export async function inspectPrinterBed(jpeg: Buffer, printerId: string, assessCameraView = false): Promise<BedVerdict> {
+export async function inspectPrinterBed(jpeg: Buffer, printerId: string, trigger: Exclude<VisionTrigger, "print-monitor">, assessCameraView = false): Promise<BedVerdict> {
   const [logo, brightened] = await Promise.all([readPlateLogoReference(printerId), brightenShadows(jpeg)]);
-  const image = (bytes: Buffer) => ({ type: "input_image" as const, image_url: `data:image/jpeg;base64,${bytes.toString("base64")}`, detail: "high" as const });
+  const image = (bytes: Buffer) => ({ type: "input_image" as const, image_url: `data:image/jpeg;base64,${bytes.toString("base64")}`, detail: "low" as const });
   const result = await createOpenAIClient().responses.create({
     model: printerBedVisionModel(),
     store: false,
@@ -66,6 +66,7 @@ export async function inspectPrinterBed(jpeg: Buffer, printerId: string, assessC
       ] : []),
     ] }],
   }, { timeout: 25_000, maxRetries: 0 });
+  await recordVisionUsage(printerId, trigger, result);
   if (result.status !== "completed" || !result.output_text) throw new Error("Vision incomplete");
   const value = JSON.parse(result.output_text);
   if ((assessCameraView && !["clearTravel", "limitedTravel", "unsuitable"].includes(value.cameraView))

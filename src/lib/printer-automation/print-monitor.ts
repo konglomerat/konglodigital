@@ -8,6 +8,7 @@ import { usesNativeDetection } from "./native-detection";
 import { createOpenAIClient } from "@/lib/openai";
 import { capturePrinterImage } from "./bridge";
 import { isFreshPrinterState, normalizePrinterModel } from "./decision";
+import { recordVisionUsage } from "./local-state";
 import { printerBedVisionModel } from "./vision";
 
 import { syncTelegramCards } from "./telegram-status";
@@ -242,7 +243,7 @@ async function deliverAlerts() {
 const failureSigns = ["spaghetti", "detached_part", "shifted_layers"] as const;
 const observations = ["normal", "poor_visibility", "uncertain", ...failureSigns] as const;
 
-export async function inspectActivePrint(jpeg: Buffer, model: string) {
+export async function inspectActivePrint(jpeg: Buffer, model: string, printerId: string) {
   const bedMovesOnY = ["A1MINI", "A1"].includes(normalizePrinterModel(model));
   const prompt = [
     "Beurteile das sichtbare Druckergebnis auf einem Einzelbild während eines laufenden FDM-Drucks.",
@@ -261,8 +262,9 @@ export async function inspectActivePrint(jpeg: Buffer, model: string) {
       },
     } } },
     input: [{ role: "system", content: prompt },
-      { role: "user", content: [{ type: "input_image", detail: "high", image_url: `data:image/jpeg;base64,${jpeg.toString("base64")}` }] }],
+      { role: "user", content: [{ type: "input_image", detail: "low", image_url: `data:image/jpeg;base64,${jpeg.toString("base64")}` }] }],
   }, { timeout: 30_000, maxRetries: 0 });
+  await recordVisionUsage(printerId, "print-monitor", response);
   if (response.status !== "completed") throw new Error("Bildprüfung unvollständig");
   const value = JSON.parse(response.output_text);
   if (!observations.includes(value.observation) || typeof value.reason !== "string" || !value.reason.trim()) throw new Error("Bildprüfung ungültig");
@@ -343,7 +345,7 @@ async function tick() {
             const frame = await capturePrinterImage(p.id);
             entry.checkedAt = frame.capturedAt;
             entry.result = "Bildprüfung fehlgeschlagen";
-            const verdict = await inspectActivePrint(frame.jpeg, p.model);
+            const verdict = await inspectActivePrint(frame.jpeg, p.model, p.id);
             entry.result = { failure: "Fehldruck erkannt", clear: "Unauffällig", uncertain: "Bild nicht eindeutig" }[verdict.state];
             if (attempt === 0 && verdict.poorVisibility && normalizePrinterModel(p.model) === "A1MINI") {
               await wait(secondLookDelayMs);

@@ -57,14 +57,41 @@ Das Dashboard zeigt Zeit, Herkunft und „Kein Livebild“. Der Worker verwendet
 weiter ausschließlich frisch angeforderte Bilder, niemals diesen Anzeigespeicher.
 
 Direkt am Foto steht der **OpenAI-Bildcheck**: frei erkannt, belegt oder unklar,
-mit Begründung, Aufnahmezeit und Auswertungszeit. Beim Öffnen und Aktualisieren
-der Admin-Ansicht wird ein noch ungeprüftes Foto einmal über einen geschützten
-POST-Endpunkt analysiert. Gespeicherte Ergebnisse werden wiederverwendet;
-gleichzeitige Aufrufe werden innerhalb einer Serverinstanz zusammengefasst.
-Fehlgeschlagene Prüfungen können manuell wiederholt werden. Die Analyse verwendet
-die bestehende Responses-Anbindung (`OPENAI_API_KEY`, standardmäßig `gpt-4.1`,
-überschreibbar mit `PRINTER_BED_VISION_MODEL`), strukturierte Ausgabe und
-`store: false`. Siehe [OpenAI-Bildanalyse](https://developers.openai.com/api/docs/guides/images-vision).
+mit Begründung, Aufnahmezeit und Auswertungszeit. Der Worker speichert sein Urteil
+zusammen mit der zugehörigen Aufnahme. Beim Öffnen oder Aktualisieren zeigt das
+Dashboard die gespeicherte Prüfung an. Für ungeprüfte Fotos startet „Foto prüfen“
+die Analyse auf Wunsch. Gleichzeitige manuelle Prüfungen derselben Aufnahme werden
+innerhalb einer Serverinstanz zusammengefasst.
+
+Nach aufeinanderfolgenden belegten Aufnahmen wartet der Worker eine, zwei und
+anschließend jeweils fünf Minuten bis zur nächsten regulären Kameraprüfung.
+Leerlauf und Material werden währenddessen weiter geprüft. Eine Abräumbestätigung
+fordert beim nächsten geeigneten Durchlauf direkt eine neue Prüfung an. Ein freier
+oder unklarer Befund beendet die Wartefolge. Vor einem Folgestart sind weiterhin
+zwei unterschiedliche, frische Freiaufnahmen im Abstand von mindestens 20 Sekunden nötig.
+
+Bettprüfung und Fehldruckmonitor senden ihre Analysebilder mit `detail: "low"`,
+auch Logo und aufgehellte Ansicht. Die gespeicherten Kamerafotos behalten ihre
+Auflösung. Standardmodell ist `gpt-4.1`, einstellbar über `PRINTER_BED_VISION_MODEL`.
+[OpenAI-Bildanalyse](https://developers.openai.com/api/docs/guides/images-vision)
+
+Für jede erhaltene OpenAI-Antwort schreibt der Server einen Eintrag unter
+`PRINTER_AUTOMATION_DATA_DIR/vision-usage/YYYY-MM-DD.jsonl` (UTC). Er enthält
+Drucker-ID, Zeitpunkt, Auslöser, Modell, Antwort-ID, Status und die von OpenAI
+gemeldeten Ein- und Ausgabetokens. Fehlende Tokenangaben stehen als `null`.
+Auch eine unvollständige oder unlesbare Modellantwort zählt, wenn OpenAI Verbrauch
+meldet. Die Auslöser sind `worker` (reguläre Bettprüfung), `clearance` (nach
+Abräumbestätigung), `dashboard` (manuell) und `print-monitor` (laufender Druck).
+Die Tageswerte lassen sich mit jq nach Drucker und Auslöser summieren, zum Beispiel
+im privaten Datenverzeichnis.
+
+```sh
+jq -s 'group_by([.printerId, .trigger]) | map({
+  printerId: .[0].printerId, trigger: .[0].trigger, responses: length,
+  input_tokens: (map(.input_tokens) | add), output_tokens: (map(.output_tokens) | add),
+  missing_usage: (map(select(.input_tokens == null)) | length)
+})' "vision-usage/$(date -u +%F).jsonl"
+```
 
 Ergebnis und Foto sind durch Prüfsumme **und Aufnahmezeit** verbunden. Wechselt
 das Foto während einer Analyse, wird ihr Ergebnis verworfen. Eine Analyse macht
