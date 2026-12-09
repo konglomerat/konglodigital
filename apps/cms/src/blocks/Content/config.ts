@@ -5,6 +5,8 @@ import {
   HeadingFeature,
   InlineToolbarFeature,
   lexicalEditor,
+  OrderedListFeature,
+  UnorderedListFeature,
 } from '@payloadcms/richtext-lexical'
 
 import { link } from '@/fields/link'
@@ -41,6 +43,9 @@ const columnFields: Field[] = [
         return [
           ...rootFeatures,
           HeadingFeature({ enabledHeadingSizes: ['h2', 'h3', 'h4'] }),
+          // Datenschutz und andere Rechtsseiten nutzen Aufzählungen.
+          UnorderedListFeature(),
+          OrderedListFeature(),
           FixedToolbarFeature(),
           InlineToolbarFeature(),
         ]
