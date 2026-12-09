@@ -3,8 +3,8 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 import { loadShopInvoiceAmountLeft } from "@/lib/shop/campai";
-import { mailPaymentReceived, mailReadyForPickup } from "@/lib/shop/mails";
-import { orderUrl, syncOrderToCampai } from "@/lib/shop/orders";
+import { mailReadyForPickup } from "@/lib/shop/mails";
+import { mailMissingInvoice, mailPaidOrder, orderUrl, syncOrderToCampai } from "@/lib/shop/orders";
 import { getOrder, historyEntry, updateOrder } from "@/lib/shop/store";
 import type { ShopOrder } from "@/lib/shop/types";
 import { requestWaitlistCheck } from "@/lib/shop/waitlist";
@@ -60,8 +60,9 @@ export const POST = async (
           { status: "paid", paidAt: new Date().toISOString() },
           { history: historyEntry("Zahlung in Campai geprüft: bezahlt", auth.actor), onlyIfStatus: ["awaiting_payment"] },
         );
-        if (paid) await mailPaymentReceived(paid, orderUrl(paid)).catch(() => null);
-        return done(paid ?? (await getOrder(order.id)), "Bezahlt.");
+        if (!paid) return done(await getOrder(order.id), "Bezahlt.");
+        const mailed = await mailPaidOrder(paid);
+        return done(mailed, mailed.campai.invoiceMailedAt ? "Bezahlt, Rechnung verschickt." : "Bezahlt.");
       }
       case "mark-paid": {
         const paid = await updateOrder(
@@ -69,8 +70,7 @@ export const POST = async (
           { status: "paid", paidAt: new Date().toISOString() },
           { history: historyEntry("Von Hand als bezahlt markiert", auth.actor), onlyIfStatus: ["awaiting_payment"] },
         );
-        if (paid) await mailPaymentReceived(paid, orderUrl(paid)).catch(() => null);
-        return done(paid);
+        return done(paid ? await mailPaidOrder(paid) : null);
       }
       case "ready": {
         const ready = await updateOrder(
@@ -115,8 +115,16 @@ export const POST = async (
         );
       }
       case "retry-campai": {
-        const synced = await syncOrderToCampai(order);
-        return done(synced, synced.lastError ? `Campai: ${synced.lastError}` : "Campai ist auf dem Stand.");
+        let synced = await syncOrderToCampai(order);
+        const invoiceWasMailed = Boolean(synced.campai.invoiceMailedAt);
+        if (!synced.lastError) synced = await mailMissingInvoice(synced);
+        if (synced.lastError) return done(synced, synced.lastError);
+        return done(
+          synced,
+          !invoiceWasMailed && synced.campai.invoiceMailedAt
+            ? "Rechnung verschickt."
+            : "Campai ist auf dem Stand.",
+        );
       }
       default:
         return fail(400, "Unbekannte Aktion.");

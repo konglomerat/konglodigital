@@ -13,14 +13,15 @@ import { cn } from "@/components/knglmrt/FieldShell";
 import Field from "@/components/knglmrt/Field";
 import Notice from "@/components/knglmrt/Notice";
 import { SHOP_LEGAL_LINKS, SHOP_PICKUP } from "@/lib/shop/config";
-import { formatEuro, isValidEmail } from "@/lib/shop/format";
-import type { ShopPaymentMethod } from "@/lib/shop/types";
+import { formatEuro, includedVatCents, isValidEmail, SHOP_VAT_RATE } from "@/lib/shop/format";
+import type { ShopCustomerType, ShopPaymentMethod } from "@/lib/shop/types";
 import type { ShopOrderResponse } from "@/app/api/shop/orders/route";
 import type { ShopCouponCheckResponse } from "@/app/api/shop/coupons/check/route";
 
 import { useShopCart } from "../ShopCart";
 
 type Form = {
+  companyName: string;
   firstName: string;
   lastName: string;
   email: string;
@@ -35,6 +36,7 @@ type FieldKey = keyof Form | "pickupConfirmed" | "termsAccepted" | "cart" | "cou
 type AppliedCoupon = { code: string; discountCents: number };
 
 const EMPTY: Form = {
+  companyName: "",
   firstName: "",
   lastName: "",
   email: "",
@@ -44,8 +46,11 @@ const EMPTY: Form = {
   city: "",
 };
 
-const localErrors = (form: Form, pickup: boolean, terms: boolean) => {
+const localErrors = (form: Form, customerType: ShopCustomerType, pickup: boolean, terms: boolean) => {
   const errors: Partial<Record<FieldKey, string>> = {};
+  if (customerType === "company" && !form.companyName.trim()) {
+    errors.companyName = "Bitte gib den Firmennamen für die Rechnung an.";
+  }
   if (!form.firstName.trim()) errors.firstName = "Bitte gib deinen Vornamen an.";
   if (!form.lastName.trim()) errors.lastName = "Bitte gib deinen Nachnamen an.";
   if (!isValidEmail(form.email)) errors.email = "Hierhin schicken wir die Abholinfo.";
@@ -112,6 +117,7 @@ export default function CheckoutForm({
   const router = useRouter();
   const { ready, rows, lines, totalCents } = useShopCart();
   const [form, setForm] = useState<Form>(EMPTY);
+  const [customerType, setCustomerType] = useState<ShopCustomerType>("private");
   const [pickup, setPickup] = useState(false);
   const [terms, setTerms] = useState(false);
   const [payment, setPayment] = useState<ShopPaymentMethod>(paypalAvailable ? "paypal" : "vorkasse");
@@ -127,7 +133,9 @@ export default function CheckoutForm({
   const linesRef = useRef(lines);
   linesRef.current = lines;
 
-  const errors = tried ? { ...localErrors(form, pickup, terms), ...serverErrors } : serverErrors;
+  const errors = tried
+    ? { ...localErrors(form, customerType, pickup, terms), ...serverErrors }
+    : serverErrors;
   const set = (key: keyof Form) => (event: React.ChangeEvent<HTMLInputElement>) => {
     setForm((current) => ({ ...current, [key]: event.target.value }));
     setServerErrors((current) => ({ ...current, [key]: undefined }));
@@ -187,7 +195,7 @@ export default function CheckoutForm({
     setTried(true);
     setSubmitError(null);
     setServerErrors({});
-    if (Object.keys(localErrors(form, pickup, terms)).length > 0) return;
+    if (Object.keys(localErrors(form, customerType, pickup, terms)).length > 0) return;
     setSubmitting(true);
     try {
       const response = await fetch("/api/shop/orders", {
@@ -196,6 +204,8 @@ export default function CheckoutForm({
         body: JSON.stringify({
           checkout: {
             ...form,
+            customerType,
+            companyName: customerType === "company" ? form.companyName : "",
             pickupConfirmed: pickup,
             termsAccepted: terms,
             paymentMethod: payment,
@@ -232,7 +242,35 @@ export default function CheckoutForm({
     <div className="flex flex-wrap items-start gap-12">
       <div className="min-w-0 flex-[999_1_560px] knglmrt-border">
         <Step nr={1} title="Kontakt">
+          <div className="flex flex-wrap gap-x-6 gap-y-2" role="radiogroup" aria-label="Bestellung als">
+            <Choice
+              kind="radio"
+              name="customerType"
+              label="Privat"
+              checked={customerType === "private"}
+              onChange={() => setCustomerType("private")}
+            />
+            <Choice
+              kind="radio"
+              name="customerType"
+              label="Firma"
+              checked={customerType === "company"}
+              onChange={() => setCustomerType("company")}
+            />
+          </div>
           <div className="grid gap-3.5 sm:grid-cols-2">
+            {customerType === "company" ? (
+              <Field
+                label="Firmenname"
+                required
+                autoComplete="organization"
+                value={form.companyName}
+                onChange={set("companyName")}
+                error={errors.companyName}
+                hint="Steht als Empfänger auf der Rechnung, du als Ansprechperson."
+                className="sm:col-span-2"
+              />
+            ) : null}
             <Field label="Vorname" required autoComplete="given-name" value={form.firstName} onChange={set("firstName")} error={errors.firstName} />
             <Field label="Nachname" required autoComplete="family-name" value={form.lastName} onChange={set("lastName")} error={errors.lastName} />
             <Field label="E-Mail" required type="email" autoComplete="email" value={form.email} onChange={set("email")} error={errors.email} />
@@ -391,6 +429,9 @@ export default function CheckoutForm({
           <span className="font-bold">Gesamt</span>
           <span className="knglmrt-value">{formatEuro(payableCents)}</span>
         </div>
+        <span className="-mt-2 self-end text-muted-foreground">
+          inkl. {SHOP_VAT_RATE} % MwSt. ({formatEuro(includedVatCents(payableCents))})
+        </span>
         {paypalCancelled ? (
           <span className="text-pretty">
             Die PayPal-Zahlung wurde abgebrochen. Du kannst es noch einmal versuchen oder Vorkasse wählen.

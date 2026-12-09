@@ -3,10 +3,21 @@
 // Die Routen unter /api/shop sind nur dünne Hüllen um diese Funktionen.
 import "server-only";
 
-import { ensureShopInvoice, ensureShopPaypalPayment, loadShopInvoiceAmountLeft } from "./campai";
+import {
+  ensureShopInvoice,
+  ensureShopPaypalPayment,
+  loadShopInvoiceAmountLeft,
+  loadShopInvoicePdf,
+} from "./campai";
 import { evaluateCoupon, normalizeCouponCode } from "./coupons";
 import { formatEuro, isValidEmail } from "./format";
-import { mailOrderConfirmation, mailPaymentReceived, mailShopTeam } from "./mails";
+import {
+  invoiceAttachment,
+  mailInvoice,
+  mailOrderConfirmation,
+  mailPaymentReceived,
+  mailShopTeam,
+} from "./mails";
 import { capturePaypalOrder } from "./paypal";
 import { loadShopProductsFresh } from "./products";
 import {
@@ -21,6 +32,7 @@ import {
   PAYMENT_METHOD_LABEL,
   type CartLine,
   type ShopOrder,
+  type ShopCustomerType,
   type ShopOrderItem,
   type ShopPaymentMethod,
 } from "./types";
@@ -38,6 +50,9 @@ export const orderUrl = (order: ShopOrder) =>
 // ------------------------------------------------------------------ Eingaben
 
 export type CheckoutInput = {
+  customerType: ShopCustomerType;
+  /** Leer bei Privat. */
+  companyName: string;
   firstName: string;
   lastName: string;
   email: string;
@@ -59,6 +74,8 @@ const text = (value: unknown, max = 200) =>
   typeof value === "string" ? value.trim().slice(0, max) : "";
 
 export const readCheckoutInput = (raw: Record<string, unknown>): CheckoutInput => ({
+  customerType: raw.customerType === "company" ? "company" : "private",
+  companyName: raw.customerType === "company" ? text(raw.companyName, 120) : "",
   firstName: text(raw.firstName, 80),
   lastName: text(raw.lastName, 80),
   email: text(raw.email, 200).toLowerCase(),
@@ -75,6 +92,9 @@ export const readCheckoutInput = (raw: Record<string, unknown>): CheckoutInput =
 /** Dieselben Regeln prüft die Kasse im Browser. */
 export const validateCheckout = (input: CheckoutInput): CheckoutErrors => {
   const errors: CheckoutErrors = {};
+  if (input.customerType === "company" && !input.companyName) {
+    errors.companyName = "Bitte gib den Firmennamen für die Rechnung an.";
+  }
   if (!input.firstName) errors.firstName = "Bitte gib deinen Vornamen an.";
   if (!input.lastName) errors.lastName = "Bitte gib deinen Nachnamen an.";
   if (!isValidEmail(input.email)) errors.email = "Hierhin schicken wir die Abholinfo.";
@@ -220,6 +240,77 @@ export const syncOrderToCampai = async (order: ShopOrder) => {
   }
 };
 
+// ------------------------------------------------------------------ Rechnung
+
+const PAID_STATUSES: ShopOrder["status"][] = ["paid", "ready", "picked_up"];
+
+const loadInvoiceAttachment = async (order: ShopOrder) => {
+  if (!order.campai.invoiceId) throw new Error("Es gibt noch keine Campai-Rechnung.");
+  return invoiceAttachment(order, await loadShopInvoicePdf(order.campai.invoiceId));
+};
+
+const recordInvoiceMailed = async (order: ShopOrder) =>
+  (await updateOrder(
+    order.id,
+    { campai: { ...order.campai, invoiceMailedAt: new Date().toISOString() } },
+    { history: historyEntry("Rechnung per Mail verschickt") },
+  )) ?? order;
+
+/** Ohne Rechnung ging die Mail trotzdem raus; die Verwaltung schickt sie nach. */
+const recordInvoiceMissing = async (order: ShopOrder, error: unknown) => {
+  const message = `Rechnung nicht verschickt: ${describeError(error)}`;
+  console.error(`[shop] ${message} (${order.number})`);
+  await mailShopTeam(
+    `Shop: Rechnung zu ${order.number} nicht verschickt`,
+    `${message}\n\nIn der Verwaltung unter Shop → Bestellungen „Rechnung erneut senden“.`,
+  ).catch(() => null);
+  return (
+    (await updateOrder(order.id, { lastError: message }, { history: historyEntry(message) }).catch(
+      () => null,
+    )) ?? order
+  );
+};
+
+/**
+ * Die Mail nach dem Zahlungseingang, mit der Campai-Rechnung als PDF: bei
+ * PayPal die Bestellbestätigung, bei Vorkasse „Zahlung eingegangen“. Fehlt
+ * die Rechnung, geht die Mail ohne sie raus und die Bestellung zeigt den
+ * Fehler, bis die Rechnung nachgeschickt ist.
+ */
+export const mailPaidOrder = async (order: ShopOrder) => {
+  let invoice = null;
+  let invoiceError: unknown = null;
+  try {
+    invoice = await loadInvoiceAttachment(order);
+  } catch (error) {
+    invoiceError = error;
+  }
+  try {
+    if (order.paymentMethod === "paypal") {
+      await mailOrderConfirmation(order, orderUrl(order), invoice);
+    } else {
+      await mailPaymentReceived(order, orderUrl(order), invoice);
+    }
+  } catch (error) {
+    console.error(`[shop] Zahlungsmail ${order.number} nicht verschickt`, error);
+    return recordInvoiceMissing(order, error);
+  }
+  return invoice ? recordInvoiceMailed(order) : recordInvoiceMissing(order, invoiceError);
+};
+
+/** Schickt die Rechnung nach, wenn sie beim Zahlungseingang fehlte. */
+export const mailMissingInvoice = async (order: ShopOrder) => {
+  if (!PAID_STATUSES.includes(order.status) || order.campai.invoiceMailedAt) return order;
+  try {
+    const invoice = await loadInvoiceAttachment(order);
+    await mailInvoice(order, orderUrl(order), invoice);
+  } catch (error) {
+    return recordInvoiceMissing(order, error);
+  }
+  const mailed = await recordInvoiceMailed(order);
+  return mailed.lastError ? ((await updateOrder(mailed.id, { lastError: null })) ?? mailed) : mailed;
+};
+
 export type CompletePaypalResult =
   | { status: "paid"; order: ShopOrder }
   | { status: "pending"; order: ShopOrder }
@@ -278,9 +369,7 @@ export const completePaypalOrder = async (
 
   runAfter(async () => {
     const synced = await syncOrderToCampai(paid);
-    await mailOrderConfirmation(synced, orderUrl(synced)).catch((error) =>
-      console.error(`[shop] Bestätigung ${paid.number} nicht verschickt`, error),
-    );
+    await mailPaidOrder(synced);
     await mailShopTeam(
       `Shop: neue Bestellung ${paid.number} (PayPal, bezahlt)`,
       describeOrderForTeam(synced),
@@ -292,6 +381,7 @@ export const completePaypalOrder = async (
 export const describeOrderForTeam = (order: ShopOrder) =>
   [
     `${order.number} · ${PAYMENT_METHOD_LABEL[order.paymentMethod]}`,
+    ...(order.companyName ? [`Firma: ${order.companyName}`] : []),
     `${order.firstName} ${order.lastName} <${order.email}>${order.phone ? ` · ${order.phone}` : ""}`,
     ...order.items.map(
       (item) => `${item.qty} × ${item.title}${item.variant ? ` (${item.variant})` : ""}`,
@@ -325,10 +415,7 @@ export const reconcileVorkasseOrders = async () => {
       },
     );
     if (!paid) continue;
-    changed.push(paid);
-    await mailPaymentReceived(paid, orderUrl(paid)).catch((error) =>
-      console.error(`[shop] Zahlungsmail ${paid.number} nicht verschickt`, error),
-    );
+    changed.push(await mailPaidOrder(paid));
   }
   return changed;
 };

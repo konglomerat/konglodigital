@@ -90,6 +90,7 @@ function OrderRow({
       >
         <span className="knglmrt-num font-bold">{order.number}</span>
         <span className="truncate">
+          {order.companyName ? `${order.companyName} · ` : ""}
           {order.firstName} {order.lastName}
         </span>
         <span className="col-span-2 truncate text-muted-foreground md:col-span-1">{itemsText}</span>
@@ -121,6 +122,12 @@ function OrderRow({
                   <dd className="knglmrt-num m-0">{order.phone}</dd>
                 </>
               ) : null}
+              {order.companyName ? (
+                <>
+                  <dt className="text-muted-foreground">Firma</dt>
+                  <dd className="m-0">{order.companyName}</dd>
+                </>
+              ) : null}
               <dt className="text-muted-foreground">Anschrift</dt>
               <dd className="m-0">
                 {order.addressLine}, {order.zip} {order.city}
@@ -128,7 +135,7 @@ function OrderRow({
               <dt className="text-muted-foreground">Campai</dt>
               <dd className="m-0">
                 {order.campai.invoiceId
-                  ? `Rechnung ${order.campai.invoiceNumber ?? "(ohne Nr.)"} · Debitor ${order.campai.debtorAccount ?? "?"}${order.campai.paymentId ? " · Zahlung gebucht" : ""}`
+                  ? `Rechnung ${order.campai.invoiceNumber ?? "(ohne Nr.)"} · Debitor ${order.campai.debtorAccount ?? "?"}${order.campai.paymentId ? " · Zahlung gebucht" : ""}${order.campai.invoiceMailedAt ? " · an Kundschaft verschickt" : ""}`
                   : "noch keine Rechnung"}
               </dd>
               {order.paypalCaptureId ? (
@@ -206,7 +213,7 @@ function OrderRow({
               ) : null}
               {order.lastError || (!order.campai.invoiceId && order.status !== "cancelled" && order.status !== "expired" && !(order.paymentMethod === "paypal" && order.status === "awaiting_payment")) ? (
                 <Button kind="quiet" size="small" loading={busy === "retry-campai"} onClick={() => run({ action: "retry-campai" })}>
-                  Rechnung erneut anlegen
+                  {order.lastError?.startsWith("Rechnung nicht verschickt") ? "Rechnung erneut senden" : "Rechnung erneut anlegen"}
                 </Button>
               ) : null}
               {order.status !== "cancelled" && order.status !== "picked_up" ? (

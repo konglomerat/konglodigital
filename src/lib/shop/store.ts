@@ -10,6 +10,7 @@ import type {
   ShopCoupon,
   ShopCouponKind,
   ShopOrder,
+  ShopCustomerType,
   ShopOrderCampai,
   ShopOrderHistoryEntry,
   ShopOrderItem,
@@ -36,6 +37,8 @@ const mapOrder = (row: Record<string, unknown>): ShopOrder => ({
   publicToken: String(row.public_token),
   status: row.status as ShopOrderStatus,
   paymentMethod: row.payment_method as ShopPaymentMethod,
+  customerType: row.customer_type === "company" ? "company" : "private",
+  companyName: (row.company_name as string | null) ?? null,
   firstName: String(row.first_name),
   lastName: String(row.last_name),
   email: String(row.email),
@@ -76,6 +79,8 @@ export const historyEntry = (
 
 export type NewShopOrder = {
   paymentMethod: ShopPaymentMethod;
+  customerType: ShopCustomerType;
+  companyName: string | null;
   firstName: string;
   lastName: string;
   email: string;
@@ -94,6 +99,8 @@ export const insertOrder = async (order: NewShopOrder) => {
     .from(ORDERS)
     .insert({
       payment_method: order.paymentMethod,
+      customer_type: order.customerType,
+      company_name: order.customerType === "company" ? order.companyName : null,
       first_name: order.firstName,
       last_name: order.lastName,
       email: order.email,

@@ -16,6 +16,13 @@ type SendSmtpMailInput = {
   html: string;
   text?: string;
   replyTo?: string;
+  attachments?: SmtpAttachment[];
+};
+
+export type SmtpAttachment = {
+  filename: string;
+  content: Buffer | Uint8Array;
+  contentType?: string;
 };
 
 export class SmtpConfigurationError extends Error {
@@ -75,6 +82,7 @@ export const sendSmtpMail = async ({
   html,
   text,
   replyTo,
+  attachments,
 }: SendSmtpMailInput) => {
   const config = getSmtpConfiguration();
   const transporter = nodemailer.createTransport({
@@ -104,5 +112,10 @@ export const sendSmtpMail = async ({
     html,
     text,
     replyTo,
+    attachments: attachments?.map((attachment) => ({
+      filename: attachment.filename,
+      content: Buffer.from(attachment.content),
+      contentType: attachment.contentType,
+    })),
   });
 };

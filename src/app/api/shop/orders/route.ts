@@ -2,8 +2,8 @@
 // Der Warenkorb wird mit frischen CMS-Daten nachgerechnet; Preise aus dem
 // Browser zählen nicht.
 //
-// Vorkasse: Bestellung speichern, Campai-Rechnung sofort anlegen (die
-// Rechnungsnummer steht als Verwendungszweck auf der Bestätigungsseite),
+// Vorkasse: Bestellung speichern, Campai-Rechnung sofort anlegen (ihr
+// Verwendungszweck steht auf der Bestätigungsseite),
 // Mail im Hintergrund. PayPal: Bestellung speichern, PayPal-Order anlegen
 // und die Kundschaft dorthin weiterleiten.
 import { after, NextResponse } from "next/server";
@@ -86,6 +86,8 @@ export const POST = async (request: NextRequest) => {
   try {
     order = await insertOrder({
       paymentMethod: input.paymentMethod,
+      customerType: input.customerType,
+      companyName: input.customerType === "company" ? input.companyName : null,
       firstName: input.firstName,
       lastName: input.lastName,
       email: input.email,
@@ -123,8 +125,8 @@ export const POST = async (request: NextRequest) => {
     }
   }
 
-  // Vorkasse: Rechnung gleich anlegen, damit die Rechnungsnummer als
-  // Verwendungszweck angezeigt werden kann. Scheitert Campai, gilt die
+  // Vorkasse: Rechnung gleich anlegen, damit der Verwendungszweck von der
+  // Campai-Rechnung angezeigt werden kann. Scheitert Campai, gilt die
   // Bestellnummer; die Verwaltung legt die Rechnung nach.
   const synced = await syncOrderToCampai(order);
   after(async () => {

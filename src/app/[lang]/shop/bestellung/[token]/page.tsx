@@ -9,8 +9,8 @@ import Button from "@/components/knglmrt/Button";
 import Divider from "@/components/knglmrt/Divider";
 import Face from "@/components/knglmrt/Face";
 import { SHOP_PICKUP_LINE } from "@/lib/shop/config";
-import { formatEuro } from "@/lib/shop/format";
-import { loadShopBankDetails } from "@/lib/shop/campai";
+import { formatEuro, includedVatCents, SHOP_VAT_RATE } from "@/lib/shop/format";
+import { loadShopBankDetails, refreshInvoiceReference } from "@/lib/shop/campai";
 import { transferReference } from "@/lib/shop/mails";
 import { getOrderByToken } from "@/lib/shop/store";
 import { ORDER_STATUS_LABEL, type ShopOrder, type ShopOrderStatus } from "@/lib/shop/types";
@@ -61,8 +61,13 @@ export default async function ShopOrderPage({
 }>) {
   const { token } = await params;
   const query = await searchParams;
-  const order = await getOrderByToken(token).catch(() => null);
-  if (!order) notFound();
+  const stored = await getOrderByToken(token).catch(() => null);
+  if (!stored) notFound();
+  // Ältere Vorkasse-Bestellungen kennen den Campai-Verwendungszweck noch nicht.
+  const order =
+    stored.paymentMethod === "vorkasse" && stored.status === "awaiting_payment"
+      ? await refreshInvoiceReference(stored).catch(() => stored)
+      : stored;
 
   const needsCapture =
     query.paypal === "return" &&
@@ -179,6 +184,9 @@ export default async function ShopOrderPage({
             <span className="font-bold">Gesamt</span>
             <span className="knglmrt-num font-bold">{formatEuro(order.totalCents)}</span>
           </div>
+          <span className="self-end text-muted-foreground">
+            inkl. {SHOP_VAT_RATE} % MwSt. ({formatEuro(includedVatCents(order.totalCents))})
+          </span>
         </div>
       </div>
     </div>

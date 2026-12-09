@@ -69,6 +69,9 @@ export type ShopOrderStatus =
 
 export type ShopPaymentMethod = "paypal" | "vorkasse";
 
+/** Privat oder Firma — bestimmt, wer auf der Rechnung steht. */
+export type ShopCustomerType = "private" | "company";
+
 export type ShopOrderItem = {
   productId: string;
   slug: string;
@@ -90,7 +93,15 @@ export type ShopOrderCampai = {
   debtorAccount?: number;
   invoiceId?: string;
   invoiceNumber?: string;
+  /**
+   * Verwendungszweck, den Campai bei Vorkasse auf die Rechnung druckt
+   * (sepaCreditTransfer.referenceId). Nur damit ordnet Campai die
+   * Überweisung automatisch zu.
+   */
+  paymentReference?: string;
   paymentId?: string;
+  /** Wann die Rechnung als PDF an die Kundschaft ging. */
+  invoiceMailedAt?: string;
 };
 
 export type ShopOrderHistoryEntry = {
@@ -106,6 +117,9 @@ export type ShopOrder = {
   publicToken: string;
   status: ShopOrderStatus;
   paymentMethod: ShopPaymentMethod;
+  customerType: ShopCustomerType;
+  /** Nur bei Firma; steht dann als Rechnungsempfänger auf der Rechnung. */
+  companyName: string | null;
   firstName: string;
   lastName: string;
   email: string;

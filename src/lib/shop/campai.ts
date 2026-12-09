@@ -23,10 +23,32 @@ import {
   resolveTaxCode19,
 } from "@/lib/campai-sales";
 
+import { formatEuro, includedVatCents, SHOP_VAT_RATE } from "./format";
 import { historyEntry, updateOrder } from "./store";
 import { DEFAULT_COST_CENTER2, type ShopOrder } from "./types";
 
 const isPaypalOrder = (order: ShopOrder) => order.paymentMethod === "paypal";
+
+const personName = (order: ShopOrder) => `${order.firstName} ${order.lastName}`.trim();
+
+/** Rechnungsempfänger: bei Firma der Firmenname, sonst die Person. */
+const billingName = (order: ShopOrder) =>
+  order.customerType === "company" && order.companyName?.trim()
+    ? order.companyName.trim()
+    : personName(order);
+
+/** Bei Firma steht die bestellende Person als „z. Hd.“ in der Anschrift. */
+const billingAttention = (order: ShopOrder) =>
+  order.customerType === "company" && order.companyName?.trim() ? `z. Hd. ${personName(order)}` : "";
+
+/**
+ * Netto, Steuer und Brutto ausdrücklich, weil Campais Bruttovorlage nur
+ * „enthält 19 % USt“ druckt. Gerundet wie Campai, damit beides übereinstimmt.
+ */
+export const vatBreakdownLine = (totalCents: number) => {
+  const vat = includedVatCents(totalCents);
+  return `Nettobetrag ${formatEuro(totalCents - vat)} · ${SHOP_VAT_RATE} % USt ${formatEuro(vat)} · Gesamtbetrag ${formatEuro(totalCents)}`;
+};
 
 export class ShopCampaiConfigurationError extends Error {
   constructor(message: string) {
@@ -139,7 +161,13 @@ type ReceiptResponse = {
   completing?: boolean | null;
   totalGrossAmount?: number | null;
   totalAmountLeftToPay?: number | null;
+  paymentMethod?: {
+    sepaCreditTransfer?: { referenceId?: string | null } | null;
+  } | null;
 };
+
+const receiptPaymentReference = (receipt: ReceiptResponse | null) =>
+  receipt?.paymentMethod?.sepaCreditTransfer?.referenceId?.trim() || undefined;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -168,7 +196,8 @@ const ensureDebtor = async (
   config: CampaiConfig,
 ): Promise<number> => {
   if (order.campai.debtorAccount) return order.campai.debtorAccount;
-  const name = `${order.firstName} ${order.lastName}`.trim();
+  const name = billingName(order);
+  const isCompany = order.customerType === "company";
   const existing = await findDebtorByEmailAndName({
     apiKey: config.apiKey,
     baseUrl: config.baseUrl,
@@ -186,12 +215,13 @@ const ensureDebtor = async (
     baseUrl: config.baseUrl,
     debtor: {
       name,
-      type: "person",
+      type: isCompany ? "business" : "person",
       email: order.email,
       address: {
         zip: order.zip,
         city: order.city,
         addressLine: order.addressLine,
+        ...(isCompany ? { details1: billingAttention(order) } : {}),
       },
     },
   });
@@ -222,7 +252,8 @@ export const ensureShopInvoice = async (order: ShopOrder): Promise<ShopOrder> =>
   const vorkasseAccount = isPaypalOrder(order)
     ? null
     : await findCashAccount(VORKASSE_ACCOUNT_PATTERN, "Aufbau");
-  const name = `${order.firstName} ${order.lastName}`.trim();
+  const sepaPayment = vorkasseAccount ? sepaCreditTransferPayment(vorkasseAccount._id) : null;
+  const name = billingName(order);
   const isPaypal = isPaypalOrder(order);
   const payload = {
     draft: false,
@@ -231,13 +262,13 @@ export const ensureShopInvoice = async (order: ShopOrder): Promise<ShopOrder> =>
       zip: order.zip,
       city: order.city,
       addressLine: order.addressLine,
-      details1: "",
+      details1: billingAttention(order),
       details2: "",
     },
     title: `Shop ${order.number}`.slice(0, 30),
     intro: isPaypal
       ? "Vielen Dank für deine Bestellung im Konglomerat-Shop. Du hast bereits per PayPal bezahlt."
-      : "Vielen Dank für deine Bestellung im Konglomerat-Shop. Bitte überweise den Betrag mit der Rechnungsnummer als Verwendungszweck. Abholung im Konglomerat, Jagdweg 1–3, Dresden.",
+      : "Vielen Dank für deine Bestellung im Konglomerat-Shop. Abholung im Konglomerat, Jagdweg 1–3, Dresden.",
     account: debtorAccount,
     isNet: false,
     deliveryDateType: "delivery",
@@ -257,14 +288,15 @@ export const ensureShopInvoice = async (order: ShopOrder): Promise<ShopOrder> =>
     paid: false,
     // Erkennungszeichen, falls die Antwort verloren geht und jemand in
     // Campai nach der Bestellung sucht.
-    note: `Shop-Bestellung ${order.number} (${isPaypal ? "PayPal" : "Vorkasse"})${order.couponCode ? `, Gutschein ${order.couponCode}` : ""}. Automatisch aus KongloDigital erstellt.`,
+    note: [
+      vatBreakdownLine(order.totalCents),
+      `Shop-Bestellung ${order.number} (${isPaypal ? "PayPal" : "Vorkasse"})${order.couponCode ? `, Gutschein ${order.couponCode}` : ""}. Automatisch aus KongloDigital erstellt.`,
+    ].join("\n\n"),
     // Gutschein als Rabatt auf die ganze Rechnung, in Cent brutto — so
     // stimmt die Summe centgenau mit Shop und PayPal überein.
     discount: order.discountCents,
     discountType: order.discountCents > 0 ? "amount" : "%",
-    paymentMethod: vorkasseAccount
-      ? { type: "sepaCreditTransfer", sepaCreditTransfer: sepaCreditTransferPayment(vorkasseAccount._id) }
-      : null,
+    paymentMethod: sepaPayment ? { type: "sepaCreditTransfer", sepaCreditTransfer: sepaPayment } : null,
     positions: order.items.map((item) => ({
       unitAmount: item.unitCents,
       discount: 0,
@@ -303,7 +335,14 @@ export const ensureShopInvoice = async (order: ShopOrder): Promise<ShopOrder> =>
   order =
     (await updateOrder(
       order.id,
-      { campai: { ...order.campai, debtorAccount, invoiceId } },
+      {
+        campai: {
+          ...order.campai,
+          debtorAccount,
+          invoiceId,
+          ...(sepaPayment ? { paymentReference: sepaPayment.referenceId } : {}),
+        },
+      },
       { history: historyEntry("Campai-Rechnung angelegt") },
     )) ?? order;
 
@@ -313,10 +352,16 @@ export const ensureShopInvoice = async (order: ShopOrder): Promise<ShopOrder> =>
       `[shop] Campai-Summe ${receipt.totalGrossAmount} weicht von Bestellung ${order.number} (${order.totalCents}) ab.`,
     );
   }
-  if (receipt?.receiptNumber) {
+  // Was Campai tatsächlich gespeichert hat, zählt — auch beim Verwendungszweck.
+  const paymentReference = receiptPaymentReference(receipt) ?? order.campai.paymentReference;
+  if (receipt?.receiptNumber || paymentReference !== order.campai.paymentReference) {
     order =
       (await updateOrder(order.id, {
-        campai: { ...order.campai, invoiceNumber: receipt.receiptNumber },
+        campai: {
+          ...order.campai,
+          ...(receipt?.receiptNumber ? { invoiceNumber: receipt.receiptNumber } : {}),
+          paymentReference,
+        },
       })) ?? order;
   }
   return order;
@@ -382,16 +427,65 @@ export const loadShopInvoiceAmountLeft = async (invoiceId: string) => {
   return typeof left === "number" && Number.isFinite(left) ? Math.round(left) : null;
 };
 
-/** Rechnungsnummer nachladen, wenn sie beim Anlegen noch fehlte. */
-export const refreshInvoiceNumber = async (order: ShopOrder) => {
-  if (!order.campai.invoiceId || order.campai.invoiceNumber) return order;
+/**
+ * Rechnungsnummer und Verwendungszweck nachladen, wenn sie beim Anlegen
+ * fehlten (oder die Bestellung älter ist als das Feld paymentReference).
+ */
+export const refreshInvoiceReference = async (order: ShopOrder) => {
+  if (!order.campai.invoiceId) return order;
+  const needsReference = !isPaypalOrder(order) && !order.campai.paymentReference;
+  if (order.campai.invoiceNumber && !needsReference) return order;
   const receipt = await readCampaiReceipt(loadCampaiConfig(), order.campai.invoiceId, {
     waitForCompletion: false,
   });
-  if (!receipt?.receiptNumber) return order;
+  const invoiceNumber = receipt?.receiptNumber ?? order.campai.invoiceNumber;
+  const paymentReference = receiptPaymentReference(receipt) ?? order.campai.paymentReference;
+  if (
+    invoiceNumber === order.campai.invoiceNumber &&
+    paymentReference === order.campai.paymentReference
+  ) {
+    return order;
+  }
   return (
     (await updateOrder(order.id, {
-      campai: { ...order.campai, invoiceNumber: receipt.receiptNumber },
+      campai: { ...order.campai, invoiceNumber, paymentReference },
     })) ?? order
   );
+};
+
+/**
+ * Die fertige Rechnung als PDF. Campai erzeugt die Datei erst kurz nach dem
+ * Anlegen; darum ein paar Versuche, bevor es aufgibt.
+ */
+export const loadShopInvoicePdf = async (invoiceId: string): Promise<Uint8Array> => {
+  const config = loadCampaiConfig();
+  let lastProblem = "unbekannt";
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if (attempt > 0) await sleep(1500 * attempt);
+    const response = await fetch(
+      `${config.baseUrl}/finance/receipts/${encodeURIComponent(invoiceId)}/download`,
+      { headers: { "X-API-Key": config.apiKey }, cache: "no-store" },
+    );
+    if (!response.ok) {
+      lastProblem = `HTTP ${response.status}`;
+      continue;
+    }
+    const payload = (await response.json().catch(() => null)) as { url?: string } | null;
+    if (!payload?.url) {
+      lastProblem = "keine Download-Adresse";
+      continue;
+    }
+    const file = await fetch(payload.url, { cache: "no-store" });
+    if (!file.ok) {
+      lastProblem = `Datei HTTP ${file.status}`;
+      continue;
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    // %PDF — sonst hat Campai etwas anderes (z. B. eine Fehlerseite) geliefert.
+    if (bytes.length > 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) {
+      return bytes;
+    }
+    lastProblem = "keine PDF-Datei";
+  }
+  throw new Error(`Rechnungs-PDF aus Campai nicht ladbar (${lastProblem}).`);
 };
