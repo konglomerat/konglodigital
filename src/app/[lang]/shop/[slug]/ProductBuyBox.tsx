@@ -154,7 +154,7 @@ export default function ProductBuyBox({ product }: Readonly<{ product: ShopProdu
             <span className="text-pretty">
               {hasVariants
                 ? "Kreuz an, welche Motive dich interessieren. Wir schreiben dir, sobald es sie gibt – und sonst nichts."
-                : "Wir schreiben dir, sobald es wieder da ist – und sonst nichts."}
+                : "Die Schwibbögen werden zur Zeit noch von uns hergestellt. Sobald wir die ersten auf Lager haben, bekommst du eine Mail."}
             </span>
           </div>
           {variantError ? <span className="text-primary">{variantError}</span> : null}
