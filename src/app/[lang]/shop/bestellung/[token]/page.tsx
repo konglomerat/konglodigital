@@ -165,6 +165,16 @@ export default async function ShopOrderPage({
               </li>
             ))}
           </ul>
+          {order.couponCode ? (
+            <div className="flex justify-between gap-3">
+              <span className="min-w-0 flex-auto">
+                Gutschein <span className="knglmrt-num">{order.couponCode}</span>
+              </span>
+              <span className="knglmrt-num flex-none whitespace-nowrap">
+                −{formatEuro(order.discountCents)}
+              </span>
+            </div>
+          ) : null}
           <div className="flex justify-between gap-3 knglmrt-border-t pt-2.5">
             <span className="font-bold">Gesamt</span>
             <span className="knglmrt-num font-bold">{formatEuro(order.totalCents)}</span>

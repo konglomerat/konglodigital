@@ -133,7 +133,10 @@ export const createPaypalOrder = async (order: ShopOrder, siteUrl: string) => {
           description: `Konglomerat Shop ${order.number}`.slice(0, 127),
           amount: {
             ...money(order.totalCents),
-            breakdown: { item_total: money(order.totalCents) },
+            breakdown: {
+              item_total: money(order.totalCents + order.discountCents),
+              ...(order.discountCents > 0 ? { discount: money(order.discountCents) } : {}),
+            },
           },
           items,
         },

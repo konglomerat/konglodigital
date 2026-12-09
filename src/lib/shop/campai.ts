@@ -257,9 +257,11 @@ export const ensureShopInvoice = async (order: ShopOrder): Promise<ShopOrder> =>
     paid: false,
     // Erkennungszeichen, falls die Antwort verloren geht und jemand in
     // Campai nach der Bestellung sucht.
-    note: `Shop-Bestellung ${order.number} (${isPaypal ? "PayPal" : "Vorkasse"}). Automatisch aus KongloDigital erstellt.`,
-    discount: 0,
-    discountType: "%",
+    note: `Shop-Bestellung ${order.number} (${isPaypal ? "PayPal" : "Vorkasse"})${order.couponCode ? `, Gutschein ${order.couponCode}` : ""}. Automatisch aus KongloDigital erstellt.`,
+    // Gutschein als Rabatt auf die ganze Rechnung, in Cent brutto — so
+    // stimmt die Summe centgenau mit Shop und PayPal überein.
+    discount: order.discountCents,
+    discountType: order.discountCents > 0 ? "amount" : "%",
     paymentMethod: vorkasseAccount
       ? { type: "sepaCreditTransfer", sepaCreditTransfer: sepaCreditTransferPayment(vorkasseAccount._id) }
       : null,

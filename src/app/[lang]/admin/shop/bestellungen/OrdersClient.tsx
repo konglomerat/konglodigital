@@ -148,6 +148,14 @@ function OrderRow({
                   <span className="knglmrt-num">{formatEuro(item.unitCents * item.qty)}</span>
                 </li>
               ))}
+              {order.couponCode ? (
+                <li className="flex justify-between gap-3">
+                  <span>
+                    Gutschein <span className="knglmrt-num">{order.couponCode}</span>
+                  </span>
+                  <span className="knglmrt-num">−{formatEuro(order.discountCents)}</span>
+                </li>
+              ) : null}
             </ul>
             {order.lastError ? (
               <p className="m-0 bg-destructive-soft px-3 py-2 text-pretty">{order.lastError}</p>

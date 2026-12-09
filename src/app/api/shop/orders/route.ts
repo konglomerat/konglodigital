@@ -11,6 +11,7 @@ import type { NextRequest } from "next/server";
 
 import { mailOrderConfirmation, mailShopTeam } from "@/lib/shop/mails";
 import {
+  applyCoupon,
   describeOrderForTeam,
   orderUrl,
   priceCart,
@@ -70,6 +71,17 @@ export const POST = async (request: NextRequest) => {
     return fail(409, priced.error, { cart: priced.error });
   }
 
+  let coupon;
+  try {
+    coupon = await applyCoupon(input.couponCode, priced.totalCents);
+  } catch (error) {
+    console.error("[shop] Gutschein nicht prüfbar", error);
+    return fail(503, "Der Gutschein konnte gerade nicht geprüft werden. Bitte versuche es gleich noch einmal.");
+  }
+  if (!coupon.ok) {
+    return fail(409, coupon.error, { couponCode: coupon.error });
+  }
+
   let order;
   try {
     order = await insertOrder({
@@ -82,7 +94,9 @@ export const POST = async (request: NextRequest) => {
       zip: input.zip,
       city: input.city,
       items: priced.items,
-      totalCents: priced.totalCents,
+      couponCode: coupon.couponCode,
+      discountCents: coupon.discountCents,
+      totalCents: coupon.totalCents,
     });
   } catch (error) {
     console.error("[shop] Bestellung nicht gespeichert", error);

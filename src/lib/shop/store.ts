@@ -7,6 +7,8 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 import { PAYPAL_RESERVATION_MINUTES } from "./config";
 import type {
+  ShopCoupon,
+  ShopCouponKind,
   ShopOrder,
   ShopOrderCampai,
   ShopOrderHistoryEntry,
@@ -18,6 +20,15 @@ import type {
 
 const ORDERS = "shop_orders";
 const WAITLIST = "shop_waitlist";
+const COUPONS = "shop_coupons";
+
+/** Bestellungen in diesen Status belegen Bestand und Gutscheine. */
+const ACTIVE_ORDER_STATUSES: ShopOrderStatus[] = [
+  "awaiting_payment",
+  "paid",
+  "ready",
+  "picked_up",
+];
 
 const mapOrder = (row: Record<string, unknown>): ShopOrder => ({
   id: String(row.id),
@@ -33,6 +44,8 @@ const mapOrder = (row: Record<string, unknown>): ShopOrder => ({
   zip: String(row.zip),
   city: String(row.city),
   items: (row.items as ShopOrderItem[] | null) ?? [],
+  couponCode: (row.coupon_code as string | null) ?? null,
+  discountCents: Number(row.discount_cents ?? 0),
   totalCents: Number(row.total_cents),
   paypalOrderId: (row.paypal_order_id as string | null) ?? null,
   paypalCaptureId: (row.paypal_capture_id as string | null) ?? null,
@@ -71,6 +84,8 @@ export type NewShopOrder = {
   zip: string;
   city: string;
   items: ShopOrderItem[];
+  couponCode: string | null;
+  discountCents: number;
   totalCents: number;
 };
 
@@ -87,8 +102,15 @@ export const insertOrder = async (order: NewShopOrder) => {
       zip: order.zip,
       city: order.city,
       items: order.items,
+      coupon_code: order.couponCode,
+      discount_cents: order.discountCents,
       total_cents: order.totalCents,
-      history: [historyEntry("Bestellung eingegangen", order.email)],
+      history: [
+        historyEntry("Bestellung eingegangen", order.email),
+        ...(order.couponCode
+          ? [historyEntry(`Gutschein ${order.couponCode} eingelöst (−${(order.discountCents / 100).toFixed(2)} €)`, order.email)]
+          : []),
+      ],
     })
     .select("*")
     .single();
@@ -212,7 +234,7 @@ export const loadReservedQuantities = async () => {
   const { data, error } = await createSupabaseAdminClient()
     .from(ORDERS)
     .select("items")
-    .in("status", ["awaiting_payment", "paid", "ready", "picked_up"]);
+    .in("status", ACTIVE_ORDER_STATUSES);
   if (error) throw error;
   const reserved = new Map<string, number>();
   for (const row of data ?? []) {
@@ -356,4 +378,145 @@ export const countOpenShopOrders = async () => {
     .eq("status", "paid");
   if (error) throw error;
   return count ?? 0;
+};
+
+// ---------------------------------------------------------------- Gutscheine
+
+const mapCoupon = (row: Record<string, unknown>, redemptions = 0): ShopCoupon => ({
+  id: String(row.id),
+  code: String(row.code),
+  kind: row.kind as ShopCouponKind,
+  value: Number(row.value),
+  active: Boolean(row.active),
+  validFrom: (row.valid_from as string | null) ?? null,
+  validUntil: (row.valid_until as string | null) ?? null,
+  maxRedemptions: row.max_redemptions == null ? null : Number(row.max_redemptions),
+  minOrderCents: row.min_order_cents == null ? null : Number(row.min_order_cents),
+  note: (row.note as string | null) ?? null,
+  createdBy: (row.created_by as string | null) ?? null,
+  createdAt: String(row.created_at),
+  redemptions,
+});
+
+/** Anzahl belegender Bestellungen je Code (offene PayPal-Reste vorher verfallen lassen). */
+const loadCouponRedemptions = async (codes?: string[]) => {
+  await expireStalePaypalOrders();
+  let query = createSupabaseAdminClient()
+    .from(ORDERS)
+    .select("coupon_code")
+    .not("coupon_code", "is", null)
+    .in("status", ACTIVE_ORDER_STATUSES);
+  if (codes) query = query.in("coupon_code", codes);
+  const { data, error } = await query;
+  if (error) throw error;
+  const counts = new Map<string, number>();
+  for (const row of data ?? []) {
+    const code = String(row.coupon_code);
+    counts.set(code, (counts.get(code) ?? 0) + 1);
+  }
+  return counts;
+};
+
+export const listCoupons = async () => {
+  const [{ data, error }, counts] = await Promise.all([
+    createSupabaseAdminClient()
+      .from(COUPONS)
+      .select("*")
+      .order("created_at", { ascending: false }),
+    loadCouponRedemptions(),
+  ]);
+  if (error) throw error;
+  return (data ?? []).map((row) =>
+    mapCoupon(row as Record<string, unknown>, counts.get(String(row.code)) ?? 0),
+  );
+};
+
+/** Gutschein mit aktueller Einlösezahl, oder null. `code` muss normalisiert sein. */
+export const getCouponByCode = async (code: string) => {
+  if (!code) return null;
+  const { data, error } = await createSupabaseAdminClient()
+    .from(COUPONS)
+    .select("*")
+    .eq("code", code)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  const counts = await loadCouponRedemptions([code]);
+  return mapCoupon(data as Record<string, unknown>, counts.get(code) ?? 0);
+};
+
+export type NewShopCoupon = {
+  code: string;
+  kind: ShopCouponKind;
+  value: number;
+  validFrom: string | null;
+  validUntil: string | null;
+  maxRedemptions: number | null;
+  minOrderCents: number | null;
+  note: string | null;
+  createdBy: string;
+};
+
+export class DuplicateCouponError extends Error {}
+
+export const insertCoupon = async (coupon: NewShopCoupon) => {
+  const { data, error } = await createSupabaseAdminClient()
+    .from(COUPONS)
+    .insert({
+      code: coupon.code,
+      kind: coupon.kind,
+      value: coupon.value,
+      valid_from: coupon.validFrom,
+      valid_until: coupon.validUntil,
+      max_redemptions: coupon.maxRedemptions,
+      min_order_cents: coupon.minOrderCents,
+      note: coupon.note,
+      created_by: coupon.createdBy,
+    })
+    .select("*")
+    .single();
+  if (error) {
+    if (error.code === "23505") throw new DuplicateCouponError(coupon.code);
+    throw error;
+  }
+  return mapCoupon(data as Record<string, unknown>);
+};
+
+export const setCouponActive = async (id: string, active: boolean) => {
+  const { data, error } = await createSupabaseAdminClient()
+    .from(COUPONS)
+    .update({ active, updated_at: new Date().toISOString() })
+    .eq("id", id)
+    .select("*")
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  const code = String(data.code);
+  const counts = await loadCouponRedemptions([code]);
+  return mapCoupon(data as Record<string, unknown>, counts.get(code) ?? 0);
+};
+
+/**
+ * Löscht einen Gutschein, solange keine Bestellung (egal in welchem Status)
+ * ihn trägt. Sonst bleibt er zur Nachvollziehbarkeit und wird nur
+ * deaktiviert. Gibt „deleted“, „used“ oder „missing“ zurück.
+ */
+export const deleteCoupon = async (id: string) => {
+  const supabase = createSupabaseAdminClient();
+  const { data: coupon, error: readError } = await supabase
+    .from(COUPONS)
+    .select("code")
+    .eq("id", id)
+    .maybeSingle();
+  if (readError) throw readError;
+  if (!coupon) return "missing" as const;
+  const { count, error: countError } = await supabase
+    .from(ORDERS)
+    .select("id", { count: "exact", head: true })
+    .eq("coupon_code", String(coupon.code));
+  if (countError) throw countError;
+  if ((count ?? 0) > 0) return "used" as const;
+  const { error } = await supabase.from(COUPONS).delete().eq("id", id);
+  if (error) throw error;
+  return "deleted" as const;
 };

@@ -114,6 +114,11 @@ export type ShopOrder = {
   zip: string;
   city: string;
   items: ShopOrderItem[];
+  /** Eingelöster Gutscheincode, null ohne Gutschein. */
+  couponCode: string | null;
+  /** Rabatt in Cent (brutto); 0 ohne Gutschein. */
+  discountCents: number;
+  /** Zu zahlender Betrag nach Rabatt. */
   totalCents: number;
   paypalOrderId: string | null;
   paypalCaptureId: string | null;
@@ -123,6 +128,26 @@ export type ShopOrder = {
   lastError: string | null;
   createdAt: string;
   updatedAt: string;
+};
+
+export type ShopCouponKind = "percent" | "amount";
+
+export type ShopCoupon = {
+  id: string;
+  code: string;
+  kind: ShopCouponKind;
+  /** percent: 1–99, amount: Cent. */
+  value: number;
+  active: boolean;
+  validFrom: string | null;
+  validUntil: string | null;
+  maxRedemptions: number | null;
+  minOrderCents: number | null;
+  note: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  /** Bestellungen, die den Code belegen (offen oder bezahlt). */
+  redemptions: number;
 };
 
 export type ShopWaitlistEntry = {

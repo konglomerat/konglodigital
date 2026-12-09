@@ -120,6 +120,10 @@ const SHOP_CHILDREN: RessortChild[] = [
     href: "/admin/shop/warteliste",
     label: "Warteliste",
     canOpen: (access) => can(access, "shop.manage"),
+  },  {
+    href: "/admin/shop/gutscheine",
+    label: "Gutscheine",
+    canOpen: (access) => can(access, "shop.manage"),
   },
 ];
 

@@ -5,7 +5,7 @@
 // landet auf der Bestätigungsseite mit den Überweisungsdaten.
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import Button from "@/components/knglmrt/Button";
 import Choice from "@/components/knglmrt/Choice";
@@ -16,6 +16,7 @@ import { SHOP_LEGAL_LINKS, SHOP_PICKUP } from "@/lib/shop/config";
 import { formatEuro, isValidEmail } from "@/lib/shop/format";
 import type { ShopPaymentMethod } from "@/lib/shop/types";
 import type { ShopOrderResponse } from "@/app/api/shop/orders/route";
+import type { ShopCouponCheckResponse } from "@/app/api/shop/coupons/check/route";
 
 import { useShopCart } from "../ShopCart";
 
@@ -29,7 +30,9 @@ type Form = {
   city: string;
 };
 
-type FieldKey = keyof Form | "pickupConfirmed" | "termsAccepted" | "cart";
+type FieldKey = keyof Form | "pickupConfirmed" | "termsAccepted" | "cart" | "couponCode";
+
+type AppliedCoupon = { code: string; discountCents: number };
 
 const EMPTY: Form = {
   firstName: "",
@@ -117,6 +120,12 @@ export default function CheckoutForm({
   const [serverErrors, setServerErrors] = useState<Partial<Record<FieldKey, string>>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [couponInput, setCouponInput] = useState("");
+  const [coupon, setCoupon] = useState<AppliedCoupon | null>(null);
+  const [couponError, setCouponError] = useState<string | null>(null);
+  const [checkingCoupon, setCheckingCoupon] = useState(false);
+  const linesRef = useRef(lines);
+  linesRef.current = lines;
 
   const errors = tried ? { ...localErrors(form, pickup, terms), ...serverErrors } : serverErrors;
   const set = (key: keyof Form) => (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -125,6 +134,40 @@ export default function CheckoutForm({
   };
 
   const available = rows.filter((row) => !row.unavailable);
+  const discountCents = coupon ? Math.min(coupon.discountCents, totalCents) : 0;
+  const payableCents = totalCents - discountCents;
+
+  // Nur ein Code je Bestellung: Ein neuer ersetzt den alten. Ändert sich der
+  // Warenkorb, rechnet der Server den Rabatt neu (Prozent, Mindestwert).
+  const checkCoupon = async (code: string) => {
+    setCheckingCoupon(true);
+    setCouponError(null);
+    try {
+      const response = await fetch("/api/shop/coupons/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, cart: linesRef.current }),
+      });
+      const result = (await response.json().catch(() => null)) as ShopCouponCheckResponse | null;
+      if (!result?.ok) {
+        setCoupon(null);
+        setCouponError(result && !result.ok ? result.error : "Der Gutschein ließ sich nicht prüfen.");
+        return;
+      }
+      setCoupon({ code: result.code, discountCents: result.discountCents });
+      setCouponInput("");
+    } catch {
+      setCouponError("Keine Verbindung.");
+    } finally {
+      setCheckingCoupon(false);
+    }
+  };
+
+  const appliedCode = coupon?.code ?? null;
+  useEffect(() => {
+    if (appliedCode && totalCents > 0) void checkCoupon(appliedCode);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [totalCents]);
 
   if (!ready) return <div className="h-60 animate-pulse bg-muted" aria-busy />;
   if (available.length === 0) {
@@ -156,6 +199,7 @@ export default function CheckoutForm({
             pickupConfirmed: pickup,
             termsAccepted: terms,
             paymentMethod: payment,
+            couponCode: coupon?.code ?? "",
           },
           cart: lines,
           website,
@@ -164,6 +208,10 @@ export default function CheckoutForm({
       const result = (await response.json().catch(() => null)) as ShopOrderResponse | null;
       if (!result?.ok) {
         setServerErrors((result?.fieldErrors ?? {}) as Partial<Record<FieldKey, string>>);
+        if (result?.fieldErrors?.couponCode) {
+          setCoupon(null);
+          setCouponError(result.fieldErrors.couponCode);
+        }
         setSubmitError(result?.error ?? "Die Bestellung hat nicht geklappt. Bitte versuche es noch einmal.");
         setSubmitting(false);
         return;
@@ -295,9 +343,53 @@ export default function CheckoutForm({
           <span>Versand</span>
           <span>entfällt</span>
         </div>
+        {coupon ? (
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="min-w-0 flex-auto">
+              Gutschein <span className="knglmrt-num font-bold">{coupon.code}</span>{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  setCoupon(null);
+                  setCouponError(null);
+                }}
+                className="cursor-pointer border-0 bg-transparent p-0 text-primary underline"
+              >
+                entfernen
+              </button>
+            </span>
+            <span className="knglmrt-num flex-none whitespace-nowrap text-primary">
+              −{formatEuro(discountCents)}
+            </span>
+          </div>
+        ) : (
+          <form
+            className="flex items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (couponInput.trim()) void checkCoupon(couponInput);
+            }}
+          >
+            <Field
+              label="Gutscheincode"
+              kind="mono"
+              autoComplete="off"
+              value={couponInput}
+              onChange={(event) => {
+                setCouponInput(event.target.value.toUpperCase());
+                setCouponError(null);
+              }}
+              className="min-w-0 flex-auto"
+            />
+            <Button type="submit" kind="secondary" loading={checkingCoupon} disabled={!couponInput.trim()}>
+              Einlösen
+            </Button>
+          </form>
+        )}
+        {couponError ? <span className="text-primary">{couponError}</span> : null}
         <div className="flex items-baseline justify-between gap-3 knglmrt-border-t pt-3">
           <span className="font-bold">Gesamt</span>
-          <span className="knglmrt-value">{formatEuro(totalCents)}</span>
+          <span className="knglmrt-value">{formatEuro(payableCents)}</span>
         </div>
         {paypalCancelled ? (
           <span className="text-pretty">

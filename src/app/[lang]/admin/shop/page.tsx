@@ -10,7 +10,7 @@ export default function ShopRessortPage() {
   return (
     <RessortPage
       title="Shop"
-      subTitle="Bestellungen aus dem Shop abwickeln und die Warteliste benachrichtigen. Produkte, Preise und Status pflegt ihr im CMS unter Shop-Produkte."
+      subTitle="Bestellungen abwickeln, Warteliste benachrichtigen, Gutscheine verwalten. Produkte, Preise und Status pflegt ihr im CMS unter Shop-Produkte."
       links={[
         {
           href: "/admin/shop/bestellungen",
@@ -21,6 +21,11 @@ export default function ShopRessortPage() {
           href: "/admin/shop/warteliste",
           label: "Warteliste",
           description: "Wer auf welches Produkt wartet – und alle benachrichtigen, sobald es da ist.",
+        },
+        {
+          href: "/admin/shop/gutscheine",
+          label: "Gutscheine",
+          description: "Rabattcodes für die Kasse anlegen und abschalten.",
         },
       ]}
     />

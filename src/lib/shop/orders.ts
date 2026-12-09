@@ -4,11 +4,13 @@
 import "server-only";
 
 import { ensureShopInvoice, ensureShopPaypalPayment, loadShopInvoiceAmountLeft } from "./campai";
-import { isValidEmail } from "./format";
+import { evaluateCoupon, normalizeCouponCode } from "./coupons";
+import { formatEuro, isValidEmail } from "./format";
 import { mailOrderConfirmation, mailPaymentReceived, mailShopTeam } from "./mails";
 import { capturePaypalOrder } from "./paypal";
 import { loadShopProductsFresh } from "./products";
 import {
+  getCouponByCode,
   getOrder,
   historyEntry,
   listAwaitingVorkasseOrders,
@@ -46,6 +48,8 @@ export type CheckoutInput = {
   pickupConfirmed: boolean;
   termsAccepted: boolean;
   paymentMethod: ShopPaymentMethod;
+  /** Normalisiert, leer ohne Gutschein. */
+  couponCode: string;
 };
 
 export type CheckoutField = keyof CheckoutInput | "cart";
@@ -65,6 +69,7 @@ export const readCheckoutInput = (raw: Record<string, unknown>): CheckoutInput =
   pickupConfirmed: raw.pickupConfirmed === true,
   termsAccepted: raw.termsAccepted === true,
   paymentMethod: raw.paymentMethod === "vorkasse" ? "vorkasse" : "paypal",
+  couponCode: normalizeCouponCode(raw.couponCode),
 });
 
 /** Dieselben Regeln prüft die Kasse im Browser. */
@@ -155,6 +160,30 @@ export const priceCart = async (
 
   const totalCents = items.reduce((sum, item) => sum + item.unitCents * item.qty, 0);
   return { ok: true, items, totalCents };
+};
+
+export type CouponResult =
+  | { ok: true; couponCode: string | null; discountCents: number; totalCents: number }
+  | { ok: false; error: string };
+
+/**
+ * Löst höchstens einen Gutschein gegen den nachgerechneten Warenwert ein.
+ * Ohne Code bleibt alles beim Alten.
+ */
+export const applyCoupon = async (
+  rawCode: string,
+  subtotalCents: number,
+): Promise<CouponResult> => {
+  const code = normalizeCouponCode(rawCode);
+  if (!code) return { ok: true, couponCode: null, discountCents: 0, totalCents: subtotalCents };
+  const check = evaluateCoupon(await getCouponByCode(code), subtotalCents);
+  if (!check.ok) return check;
+  return {
+    ok: true,
+    couponCode: code,
+    discountCents: check.discountCents,
+    totalCents: subtotalCents - check.discountCents,
+  };
 };
 
 // ------------------------------------------------------------------ Abschluss
@@ -267,6 +296,10 @@ export const describeOrderForTeam = (order: ShopOrder) =>
     ...order.items.map(
       (item) => `${item.qty} × ${item.title}${item.variant ? ` (${item.variant})` : ""}`,
     ),
+    ...(order.couponCode
+      ? [`Gutschein ${order.couponCode}: −${formatEuro(order.discountCents)}`]
+      : []),
+    `Gesamt: ${formatEuro(order.totalCents)}`,
     `Verwaltung: ${siteUrl()}/admin/shop/bestellungen`,
   ].join("\n");
 

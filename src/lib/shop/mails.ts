@@ -36,6 +36,9 @@ const itemLines = (order: ShopOrder) =>
       (item) =>
         `${item.qty} × ${item.title}${item.variant ? ` (${item.variant})` : ""}: ${formatEuro(item.unitCents * item.qty)}`,
     ),
+    ...(order.couponCode
+      ? [`Gutschein ${order.couponCode}: −${formatEuro(order.discountCents)}`]
+      : []),
     `Gesamt: ${formatEuro(order.totalCents)}`,
   ].join("\n");
 
