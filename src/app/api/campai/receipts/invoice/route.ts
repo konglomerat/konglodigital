@@ -31,6 +31,7 @@ import {
   buildCampaiReceiptCreatorNote,
 } from "@/lib/campai-receipt-notes";
 import { getMemberProfileByUserId } from "@/lib/member-profiles";
+import { sepaCreditTransferPayment } from "@/lib/campai-sepa";
 
 type InvoiceBody = SalesDocumentBody & {
   invoiceId?: string;
@@ -59,9 +60,6 @@ const normalizePaymentMethodType = (
   value: unknown,
 ): CampaiPaymentMethodType | null =>
   isCampaiPaymentMethodType(value) ? value : null;
-
-const createSepaReferenceId = () =>
-  String(Date.now() % 10_000_000).padStart(7, "0");
 
 const isAvailableCashAccount = async (
   config: CampaiConfig,
@@ -304,12 +302,7 @@ export const POST = async (request: NextRequest) => {
 
     paymentMethodPayload = {
       type: paymentMethodType,
-      sepaCreditTransfer: {
-        cashAccount: paymentCashAccountId,
-        referenceId: createSepaReferenceId(),
-        epcQRData: "",
-        sepaMsgId: null,
-      },
+      sepaCreditTransfer: sepaCreditTransferPayment(paymentCashAccountId),
     };
   } else if (paymentMethodType) {
     paymentMethodPayload = { type: paymentMethodType };

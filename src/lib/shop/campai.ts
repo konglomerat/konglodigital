@@ -10,6 +10,7 @@ import "server-only";
 
 import { type CampaiBankDetails, readCampaiBankDetails } from "@/lib/campai-bank-details";
 import { mergeCampaiTags } from "@/lib/campai-booking-tags";
+import { sepaCreditTransferPayment } from "@/lib/campai-sepa";
 import {
   loadCampaiConfig,
   loadInvoiceAccount,
@@ -260,7 +261,7 @@ export const ensureShopInvoice = async (order: ShopOrder): Promise<ShopOrder> =>
     discount: 0,
     discountType: "%",
     paymentMethod: vorkasseAccount
-      ? { type: "sepaCreditTransfer", sepaCreditTransfer: { cashAccount: vorkasseAccount._id } }
+      ? { type: "sepaCreditTransfer", sepaCreditTransfer: sepaCreditTransferPayment(vorkasseAccount._id) }
       : null,
     positions: order.items.map((item) => ({
       unitAmount: item.unitCents,
