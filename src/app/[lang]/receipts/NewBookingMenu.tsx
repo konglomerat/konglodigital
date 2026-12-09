@@ -47,7 +47,7 @@ const BOOKING_GROUPS = [
     label: "Für Mitglieder",
     links: [
       {
-        href: "/receipts/reimbursement",
+        href: "/account/reimbursement",
         label: "Rückerstattung",
         description: "Auslagen zur Erstattung einreichen",
       },

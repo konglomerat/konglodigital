@@ -31,6 +31,17 @@ const nextConfig: NextConfig = {
         destination: "/:lang/receipts/expense",
         permanent: true,
       },
+      // Rückerstattung gibt es nur noch als ein Formular unter /account.
+      ...["/receipts/reimbursement", "/account/rueckerstattung"].flatMap(
+        (source) => [
+          { source, destination: "/account/reimbursement", permanent: true },
+          {
+            source: `/:lang(de|en)${source}`,
+            destination: "/:lang/account/reimbursement",
+            permanent: true,
+          },
+        ],
+      ),
     ];
   },
 };

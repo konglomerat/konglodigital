@@ -18,6 +18,10 @@ export type ReceiptValues = {
   receiverName: string;
   receiverAccount?: string;
   receiverArea?: string;
+  /** Wer den Beleg angelegt hat, eigene Zeile unter „An“. */
+  createdBy?: string;
+  /** Gesamtzahl der Seiten, wenn weitere Seiten angehängt werden. */
+  totalPages?: number;
 };
 
 type ReceiptPdfKind = {
@@ -27,6 +31,8 @@ type ReceiptPdfKind = {
   filePrefix: string;
   /** Steht vor `reason`. */
   reasonLabel: string;
+  /** Beschriftung des Datums, Standard „Transaktionsdatum“. */
+  dateLabel?: string;
 };
 
 export const EIGENBELEG_PDF: ReceiptPdfKind = {
@@ -34,6 +40,16 @@ export const EIGENBELEG_PDF: ReceiptPdfKind = {
   numberPrefix: "EGB",
   filePrefix: "eigenbeleg",
   reasonLabel: "Begründung",
+};
+
+// Deckblatt jeder Rückerstattung; die eingereichten Quittungen folgen als
+// weitere Seiten im selben PDF.
+export const RUECKERSTATTUNG_PDF: ReceiptPdfKind = {
+  title: "Eigenbeleg",
+  numberPrefix: "RR",
+  filePrefix: "rueckerstattung",
+  reasonLabel: "Begründung",
+  dateLabel: "Belegdatum",
 };
 
 export const UMBUCHUNG_PDF: ReceiptPdfKind = {
@@ -183,7 +199,12 @@ export async function createReceiptPdf(
   values: ReceiptValues,
   kind: ReceiptPdfKind,
 ) {
-  const { title, filePrefix, reasonLabel } = kind;
+  const {
+    title,
+    filePrefix,
+    reasonLabel,
+    dateLabel = "Transaktionsdatum",
+  } = kind;
   const doc = new jsPDF({
     orientation: "landscape",
     unit: "mm",
@@ -285,7 +306,21 @@ export async function createReceiptPdf(
   );
   const receiverLines = doc.splitTextToSize(receiverText, leftColW - 18);
   doc.text(receiverLines, margin + 14, y);
-  y += receiverLines.length * 4.5 + 4;
+  y += receiverLines.length * 4.5 + 2;
+
+  if (values.createdBy?.trim()) {
+    doc.setFont("FiraSansCondensed", "bold");
+    doc.setFontSize(10);
+    doc.text("Erstellt von:", margin, y);
+    doc.setFont("FiraSansCondensed", "normal");
+    const creatorLines = doc.splitTextToSize(
+      values.createdBy.trim(),
+      leftColW - 24,
+    );
+    doc.text(creatorLines, margin + 22, y);
+    y += creatorLines.length * 4.5 + 2;
+  }
+  y += 2;
 
   // ── Row 3: Anlass (left) | Gesamtbetrag + Datum (right) ──
   const row3Y = y + 2;
@@ -308,6 +343,10 @@ export async function createReceiptPdf(
   doc.text(occasionLines, margin, leftY);
   leftY += occasionLines.length * 4.5 + 3;
 
+  // Alles Weitere endet über der Fußzeile; was nicht passt, wird gekürzt.
+  const footerRowY = pageH - margin - 14;
+  const contentBottom = footerRowY - 6;
+
   // -- Grundlage --
   if (values.basis?.trim()) {
     doc.setFont("FiraSans", "bold");
@@ -322,8 +361,17 @@ export async function createReceiptPdf(
     const refLines = doc.splitTextToSize(
       values.basis.trim(),
       leftColW - 2,
+    ) as string[];
+    const lineHeight = 3.8;
+    const maxLines = Math.max(
+      1,
+      Math.floor((contentBottom - leftY) / lineHeight) + 1,
     );
-    doc.text(refLines, margin, leftY);
+    const shownLines =
+      refLines.length > maxLines
+        ? [...refLines.slice(0, maxLines - 1), "…"]
+        : refLines;
+    doc.text(shownLines, margin, leftY, { lineHeightFactor: 1.2 });
   }
 
   // -- Right: Gesamtbetrag + Transaktionsdatum --
@@ -343,7 +391,7 @@ export async function createReceiptPdf(
   doc.setFont("FiraSans", "bold");
   doc.setFontSize(11);
   doc.setTextColor(...dark);
-  doc.text("Transaktionsdatum", rightColX, rightY);
+  doc.text(dateLabel, rightColX, rightY);
   rightY += 5.5;
 
   doc.setFont("FiraSans", "normal");
@@ -352,7 +400,6 @@ export async function createReceiptPdf(
   doc.text(getFormattedDate(values.transactionDate), rightColX, rightY);
 
   // ── Footer row: Belegnummer | Datum + Seite ──
-  const footerRowY = pageH - margin - 14;
   const creationDate = new Date().toLocaleDateString("de-DE");
 
   // Belegnummer
@@ -374,7 +421,11 @@ export async function createReceiptPdf(
   doc.setFont("FiraSans", "normal");
   doc.setFontSize(9);
   doc.text(creationDate, pageW - margin - 14, footerRowY);
-  doc.text("1/1", pageW - margin - 14, footerRowY + 4.5);
+  doc.text(
+    `1/${Math.max(1, values.totalPages ?? 1)}`,
+    pageW - margin - 14,
+    footerRowY + 4.5,
+  );
 
   // ── Organisation line at very bottom ──
   const orgY = pageH - margin - 1;

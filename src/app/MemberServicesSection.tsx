@@ -40,7 +40,7 @@ export default async function MemberServicesSection() {
     {
       title: tx("Rückerstattung einreichen", "de"),
       description: tx("Beleg hochladen und Geld zurückbekommen", "de"),
-      href: href("/account/rueckerstattung"),
+      href: href("/account/reimbursement"),
     },
     {
       title: tx("Werkzeug ausleihen", "de"),

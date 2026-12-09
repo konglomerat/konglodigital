@@ -1,16 +1,22 @@
-// Rückerstattung aus Mitgliedersicht: dasselbe Formular wie in der
-// Buchhaltung, aber ohne Kreditorensuche — Name und eigene IBAN statt dessen.
-// Einreichen darf jedes angemeldete Mitglied, die Berechtigung prüft die API.
+// Rückerstattung — das eine Formular für alle, wie der Ehrenamtsbonus unter
+// /account. Die Verwaltung verlinkt hierher, statt eine eigene Variante zu
+// führen. Was jemand darf, entscheidet ein Rechte-Schalter, kein zweites
+// Formular: mit Buchhaltungsrecht lässt sich zusätzlich ein anderer
+// Empfänger wählen, die API prüft das noch einmal.
 import type { Metadata } from "next";
 
 import Button from "@/components/knglmrt/Button";
 import PageTitle from "@/app/[lang]/components/PageTitle";
+import { canAnywhere } from "@/lib/access/access";
+import { fetchCampaiContactCreditor } from "@/lib/campai-contact-profile";
+import { getReceiptCreatorName } from "@/lib/campai-receipt-notes";
 import {
+  getServerAccess,
   getServerMemberProfile,
   getServerSession,
 } from "@/lib/server-session";
 
-import ReimbursementForm from "../../receipts/reimbursement/ReimbursementForm";
+import ReimbursementForm from "./ReimbursementForm";
 
 export const metadata: Metadata = {
   title: "Rückerstattung einreichen",
@@ -21,7 +27,7 @@ export const dynamic = "force-dynamic";
 const text = (value: unknown) =>
   typeof value === "string" ? value.trim() : "";
 
-export default async function MemberReimbursementPage() {
+export default async function ReimbursementPage() {
   const { user } = await getServerSession();
 
   if (!user) {
@@ -38,7 +44,7 @@ export default async function MemberReimbursementPage() {
           </p>
           <Button
             size="small"
-            href="/login?redirectedFrom=/account/rueckerstattung"
+            href="/login?redirectedFrom=/account/reimbursement"
             kind="primary"
           >
             Anmelden
@@ -48,10 +54,19 @@ export default async function MemberReimbursementPage() {
     );
   }
 
+  const [memberProfile, access] = await Promise.all([
+    getServerMemberProfile(),
+    getServerAccess(),
+  ]);
+  // Fehlt der Kreditor oder antwortet Campai nicht, gibt man Name und IBAN
+  // von Hand an — das Formular bleibt benutzbar.
+  const ownCreditor = await fetchCampaiContactCreditor(
+    memberProfile?.campaiContactId,
+  ).catch(() => null);
+
   // Vorbelegt mit dem Namen aus dem Profil; die Kontoinhaber*in kann
   // trotzdem jemand anderes sein, deshalb bleibt das Feld editierbar.
   const metadata = user.user_metadata ?? {};
-  const memberProfile = await getServerMemberProfile();
   const defaultName =
     text(memberProfile?.campaiName) ||
     text(metadata.campai_name) ||
@@ -59,5 +74,12 @@ export default async function MemberReimbursementPage() {
       .filter(Boolean)
       .join(" ");
 
-  return <ReimbursementForm mode="member" defaultName={defaultName} />;
+  return (
+    <ReimbursementForm
+      creatorName={getReceiptCreatorName(user, memberProfile)}
+      defaultName={defaultName}
+      ownCreditor={ownCreditor}
+      canChooseRecipient={canAnywhere(access, "receipts.edit")}
+    />
+  );
 }

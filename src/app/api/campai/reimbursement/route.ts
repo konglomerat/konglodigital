@@ -11,6 +11,7 @@ import {
 	unauthorizedResponse,
 } from "@/lib/access/server";
 import { canEditReceiptCostCenters } from "@/lib/buchhaltung-werkbereiche";
+import { fetchCampaiContactCreditor } from "@/lib/campai-contact-profile";
 import { fetchCampaiCostCenters } from "@/lib/campai-cost-centers";
 import { mergeCampaiTags } from "@/lib/campai-booking-tags";
 import { uploadCampaiReceiptFile } from "@/lib/campai-receipt-files";
@@ -105,12 +106,14 @@ const extractId = (payload: unknown): string | null => {
 
 const IBAN_PATTERN = /^[A-Z]{2}[0-9A-Z]{13,32}$/;
 
-// Einreichen darf jedes Mitglied. Wer Buchhaltung (receipts.edit) in
-// mindestens einem Bereich hat, wählt Kreditor und Kostenstellen aus den
-// eigenen Bereichen. Alle anderen — und wer das Mitgliederformular nutzt —
-// laufen im Mitgliedermodus: kein Kreditor vom Client (sonst ließe sich auf
-// fremde Konten buchen), Buchung auf den Sammel-Kreditor, die angegebene
-// Bankverbindung landet als Campai-Notiz für die Auszahlung.
+// Einreichen darf jedes Mitglied, über das eine Formular unter
+// /account/reimbursement. Der Empfänger entscheidet, was erlaubt ist:
+// - eigener Campai-Kreditor (hier serverseitig ermittelt): jede buchbare
+//   Kostenstelle;
+// - ohne Kreditor: Name und IBAN, Buchung auf den Sammel-Kreditor, die
+//   Bankverbindung landet als Campai-Notiz;
+// - fremder Kreditor: nur mit Buchhaltung (receipts.edit) für alle gewählten
+//   Kostenstellen — sonst ließe sich auf fremde Konten buchen.
 export const POST = async (request: NextRequest) => {
 	const { supabase, user, access } = await getRouteAccess(request);
 	if (!user) {
@@ -187,20 +190,35 @@ export const POST = async (request: NextRequest) => {
 		const bereitsBeglichen = body.bereitsBeglichen === true;
 		const empfaengerName = compactText(body.empfaengerName);
 		const empfaengerEmail = compactText(body.empfaengerEmail);
-		const memberMode = body.mode === "member" || !canBook;
-		const clientCreditorAccount =
-			!memberMode &&
-			typeof body.creditorAccount === "number" &&
-			body.creditorAccount > 0
+		const requestedCreditorAccount =
+			typeof body.creditorAccount === "number" && body.creditorAccount > 0
 				? body.creditorAccount
 				: null;
+		const ownCreditor = requestedCreditorAccount
+			? await fetchCampaiContactCreditor(
+					memberProfile?.campaiContactId,
+				).catch(() => null)
+			: null;
+		const isOwnCreditor =
+			requestedCreditorAccount !== null &&
+			ownCreditor?.account === requestedCreditorAccount;
+		const isForeignCreditor =
+			requestedCreditorAccount !== null && !isOwnCreditor;
+		// Ohne Kreditor geht die Erstattung über den Sammel-Kreditor.
+		const collectiveMode = requestedCreditorAccount === null;
+
+		if (isForeignCreditor && !canBook) {
+			return forbiddenResponse(
+				"Auf einen fremden Kreditor dürfen nur Buchhalter*innen erstatten.",
+			);
+		}
 		const iban =
 			typeof body.iban === "string"
 				? body.iban.replace(/\s+/g, "").toUpperCase()
 				: "";
 		const bic = compactText(body.bic).toUpperCase().slice(0, 11);
 
-		if (memberMode) {
+		if (collectiveMode) {
 			if (!empfaengerName) {
 				return NextResponse.json(
 					{ error: "Bitte den Namen der Kontoinhaber*in angeben." },
@@ -265,8 +283,8 @@ export const POST = async (request: NextRequest) => {
 		const positionCostCenters = positions.map(
 			(position) => position.costCenter2,
 		);
-		if (memberMode) {
-			// Mitglieder dürfen jede buchbare Kostenstelle wählen — aber nur die.
+		if (!isForeignCreditor) {
+			// An sich selbst darf jede*r auf jede buchbare Kostenstelle erstatten.
 			const bookable = new Set(
 				(await fetchCampaiCostCenters()).map((option) => Number(option.value)),
 			);
@@ -285,7 +303,7 @@ export const POST = async (request: NextRequest) => {
 		);
 		summary = [
 			`Rückerstattung ${new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(totalAmountCents / 100)}`,
-			memberMode ? `an ${empfaengerName}` : "",
+			empfaengerName ? `an ${empfaengerName}` : "",
 			betreff,
 		]
 			.filter(Boolean)
@@ -328,7 +346,12 @@ export const POST = async (request: NextRequest) => {
 			.toISOString()
 			.replace(/[-:TZ.]/g, "")
 			.slice(0, 14);
-		const receiptNumber = `RR-${timeStamp}`.slice(0, 30);
+		// Das Formular druckt seine Nummer auf den Eigenbeleg; Campai soll
+		// dieselbe tragen. Ältere Clients ohne Nummer bekommen die eigene.
+		const clientReceiptNumber = compactText(body.receiptNumber);
+		const receiptNumber = /^RR\d{12}$/.test(clientReceiptNumber)
+			? clientReceiptNumber
+			: `RR-${timeStamp}`.slice(0, 30);
 
 		const description = [betreff]
 			.filter(Boolean)
@@ -336,11 +359,8 @@ export const POST = async (request: NextRequest) => {
 			.slice(0, 140);
 
 		// ── Kreditor-Konto: vom Client übergeben oder Fallback auf Env ──
-		const finalCreditorAccount = clientCreditorAccount ?? creditorAccount;
-		const finalAccountName =
-			clientCreditorAccount || memberMode
-				? empfaengerName || accountName
-				: accountName;
+		const finalCreditorAccount = requestedCreditorAccount ?? creditorAccount;
+		const finalAccountName = empfaengerName || accountName;
 
 		const payload: Record<string, unknown> = {
 			account: finalCreditorAccount,
@@ -403,8 +423,10 @@ export const POST = async (request: NextRequest) => {
 				receiptId,
 				contents: [
 					creatorNote,
-					memberMode
-						? `Erstattung an: ${empfaengerName}, IBAN ${iban}${bic ? `, BIC ${bic}` : ""} (über das Mitgliederformular eingereicht)`
+					// Ohne Kreditor oder ohne dort hinterlegte IBAN gibt das Formular
+					// die Bankverbindung mit.
+					IBAN_PATTERN.test(iban)
+						? `Erstattung an: ${empfaengerName}, IBAN ${iban}${bic ? `, BIC ${bic}` : ""}`
 						: "",
 					internalNote,
 				],

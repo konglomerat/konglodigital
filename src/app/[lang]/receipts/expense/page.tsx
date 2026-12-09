@@ -283,7 +283,7 @@ export default function AusgabePage() {
       <Notice tone="gelb" faceNumber={8} title="Schon aus eigener Tasche bezahlt?">
         Dann bitte als{" "}
         <Link
-          href="/receipts/reimbursement"
+          href="/account/reimbursement"
           className="font-bold underline underline-offset-4 hover:text-primary"
         >Rückerstattung einreichen.</Link>{" "}
         Ansonsten wird es doppelt bezahlt :(

@@ -150,6 +150,7 @@ type RawContact = {
   contactNumbers?: { member?: string | null } | null;
   member?: { entryAt?: string | null; exitAt?: string | null } | null;
   debtor?: RawDebtor | null;
+  creditor?: { account?: number | null; name?: string | null } | null;
   departments?: RawDepartment[] | null;
   /** IDs der Abteilungen, die Campai als aktuell führt. */
   activeDepartments?: string[] | null;
@@ -363,6 +364,37 @@ export const fetchCampaiContactProfile = async (
 ): Promise<CampaiContactProfile | null> => {
   const contact = await fetchRawContact(contactId);
   return contact ? toProfile(contact) : null;
+};
+
+export type CampaiContactCreditor = {
+  account: number;
+  name: string;
+  /** Hinterlegte IBAN für Überweisungen, leer ohne. */
+  iban: string;
+};
+
+/** Das Kreditorkonto des Kontakts, `null` ohne Kreditor oder Kontakt. */
+export const fetchCampaiContactCreditor = async (
+  contactId: string | null | undefined,
+): Promise<CampaiContactCreditor | null> => {
+  const creditor = (await fetchRawContact(contactId))?.creditor;
+  if (!creditor || typeof creditor.account !== "number") {
+    return null;
+  }
+  // Der Kontakt nennt nur Konto und Name, die Bankverbindung steht am
+  // Kreditor selbst.
+  const details = await campaiRequest<{
+    name?: string | null;
+    creditTransfer?: { iban?: string | null } | null;
+  } | null>(`finance/accounts/creditors/${creditor.account}`, {
+    method: "GET",
+    tolerateUnknown: true,
+  });
+  return {
+    account: creditor.account,
+    name: text(details?.name) || text(creditor.name),
+    iban: text(details?.creditTransfer?.iban),
+  };
 };
 
 /** Alle Abteilungen, denen Mitglieder angehören können, nach Namen. */

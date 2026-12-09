@@ -34,7 +34,8 @@ type SelectedCreditorBadgeProps = {
   account: number;
   entityLabel?: string;
   fallbackName?: string;
-  onClear: () => void;
+  /** Ohne: Auswahl lässt sich nicht entfernen, etwa der eigene Kreditor. */
+  onClear?: () => void;
   onEdit?: () => void;
 };
 
@@ -117,15 +118,17 @@ export default function SelectedCreditorBadge({
             Bearbeiten
           </Button>
         ) : null}
-        <Button
-          kind="ghost"
-          size="chip"
-          iconOnly
-          icon={faXmark}
-          aria-label="Auswahl entfernen"
-          className={onEdit ? undefined : "ml-auto"}
-          onClick={onClear}
-        />
+        {onClear ? (
+          <Button
+            kind="ghost"
+            size="chip"
+            iconOnly
+            icon={faXmark}
+            aria-label="Auswahl entfernen"
+            className={onEdit ? undefined : "ml-auto"}
+            onClick={onClear}
+          />
+        ) : null}
       </div>
       {showSecondary && info ? (
         <div className="flex flex-wrap gap-x-3 gap-y-0.5 pl-6 text-[13px] leading-[18px] text-muted-foreground">

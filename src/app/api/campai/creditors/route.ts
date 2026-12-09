@@ -3,6 +3,8 @@ import type { NextRequest } from "next/server";
 
 import { canAnywhere } from "@/lib/access/access";
 import { forbiddenResponse, loadUserAccess } from "@/lib/access/server";
+import { fetchCampaiContactCreditor } from "@/lib/campai-contact-profile";
+import { getMemberProfileByUserId } from "@/lib/member-profiles";
 import { createSupabaseRouteClient } from "@/lib/supabase/route";
 
 const requiredEnv = (name: string) => {
@@ -42,17 +44,27 @@ export const GET = async (request: NextRequest) => {
 	if (!data.user) {
 		return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 	}
+	const account = request.nextUrl.searchParams.get("account")?.trim() ?? "";
 	if (
 		!canAnywhere(await loadUserAccess(supabase, data.user), "receipts.view")
 	) {
-		return forbiddenResponse();
+		// Den eigenen Kreditor darf jede*r sehen — das Rückerstattungsformular
+		// zeigt ihn mit IBAN an. Suchen und fremde Konten bleiben gesperrt.
+		const profile = await getMemberProfileByUserId(supabase, data.user.id);
+		const ownCreditor = account
+			? await fetchCampaiContactCreditor(profile?.campaiContactId).catch(
+					() => null,
+				)
+			: null;
+		if (!ownCreditor || String(ownCreditor.account) !== account) {
+			return forbiddenResponse();
+		}
 	}
 
 	try {
 		const apiKey = requiredEnv("CAMPAI_API_KEY");
 		const organizationId = requiredEnv("CAMPAI_ORGANIZATION_ID");
 		const mandateId = requiredEnv("CAMPAI_MANDATE_ID");
-		const account = request.nextUrl.searchParams.get("account")?.trim() ?? "";
 
 		if (account) {
 			const response = await fetch(

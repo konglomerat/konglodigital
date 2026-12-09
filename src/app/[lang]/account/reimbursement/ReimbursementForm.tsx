@@ -1,14 +1,20 @@
 "use client";
 
-// Das Rückerstattungsformular in zwei Lesarten:
-// - "buchhaltung" (/receipts/reimbursement): Empfänger aus den Campai-
-//   Kreditoren suchen oder anlegen, Kostenstellen aus den eigenen Bereichen.
-// - "member" (/account/rueckerstattung): jedes Mitglied, ohne Kreditoren-
-//   suche — die gäbe fremde IBANs preis. Stattdessen Name und eigene IBAN;
-//   die API bucht auf den Sammel-Kreditor und legt die Bankverbindung als
-//   Campai-Notiz ab, alle buchbaren Kostenstellen stehen zur Wahl.
+// Das eine Rückerstattungsformular — für Mitglieder wie für die Buchhaltung,
+// die von /receipts hierher verlinkt. Bitte keine zweite Variante anlegen:
+// Was jemand darf, steuern Props aus der Seite (eigener Kreditor,
+// `canChooseRecipient`), nicht ein Modus.
+//
+// Empfänger ist zunächst immer die angemeldete Person: ihr Campai-Kreditor,
+// sonst Name und IBAN (Buchung auf den Sammel-Kreditor, Bankverbindung als
+// Campai-Notiz). Nur mit Buchhaltungsrecht lässt sich ein anderer Kreditor
+// suchen oder anlegen — die Suche zeigt fremde Namen und IBANs.
+//
+// Aus den Angaben entsteht ein Eigenbeleg als erste Seite; die hochgeladenen
+// Quittungen hängen als weitere Seiten im selben PDF.
 
 import { useCallback, useEffect, useState } from "react";
+import { PDFDocument } from "pdf-lib";
 import { useFieldArray, useForm } from "react-hook-form";
 import {
   faFolderOpen,
@@ -23,13 +29,13 @@ import CreditorCreatePanel from "../../components/ui/creditor-create-panel";
 import SelectedCreditorBadge from "../../components/ui/selected-creditor-badge";
 import InternalNoteSection from "../../components/ui/InternalNoteSection";
 import ReceiptUploadSection from "../../components/ui/ReceiptUploadSection";
-import ReceiptsPageHeader from "../create/header";
-import ReceiptTagField from "../ReceiptTagField";
+import ReceiptTagField from "../../receipts/ReceiptTagField";
 import PageTitle from "../../components/PageTitle";
 import {
   AutocompleteInput,
   type Suggestion,
 } from "../../components/ui/autocomplete-input";
+import type { CampaiContactCreditor } from "@/lib/campai-contact-profile";
 import Field from "@/components/knglmrt/Field";
 import FieldShell from "@/components/knglmrt/FieldShell";
 import FormSection from "@/components/knglmrt/FormSection";
@@ -38,7 +44,14 @@ import {
   euroAmountPattern,
   euroAmountValidationMessage,
 } from "@/lib/euro-input";
-import { buildReceiptFile } from "@/lib/merge-receipt-files";
+import { mergeReceiptFilesToPdf } from "@/lib/merge-receipt-files";
+import {
+  associationName,
+  bytesToBase64,
+  createReceiptNumber,
+  createReceiptPdf,
+  RUECKERSTATTUNG_PDF,
+} from "../../receipts/receipt-pdf";
 
 type PositionValue = {
   betragEuro: string;
@@ -67,14 +80,24 @@ const emptyPosition = (): PositionValue => ({
   kostenstelle: "",
 });
 
-const bytesToBase64 = (bytes: Uint8Array) => {
-  const chunkSize = 0x8000;
-  let binary = "";
-  for (let index = 0; index < bytes.length; index += chunkSize) {
-    const chunk = bytes.subarray(index, index + chunkSize);
-    binary += String.fromCharCode(...chunk);
-  }
-  return btoa(binary);
+const formatEuro = (value: string) => {
+  const amount = Number.parseFloat(value.trim().replace(",", "."));
+  return Number.isFinite(amount)
+    ? amount.toLocaleString("de-DE", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })
+    : value.trim();
+};
+
+const sumEuro = (positions: PositionValue[]) => {
+  const cents = positions.reduce((sum, position) => {
+    const amount = Number.parseFloat(
+      position.betragEuro.trim().replace(",", "."),
+    );
+    return Number.isFinite(amount) ? sum + Math.round(amount * 100) : sum;
+  }, 0);
+  return (cents / 100).toFixed(2);
 };
 
 const fetchJson = async <T,>(url: string, init?: RequestInit) => {
@@ -89,25 +112,29 @@ const fetchJson = async <T,>(url: string, init?: RequestInit) => {
 const REIMBURSEMENT_DESCRIPTION =
   "Wenn du etwas für den Verein bezahlt oder gekauft hast und nun die Kohle wieder haben willst kannst du das hier einreichen. Die Ausgabe wird dann bei nächster Gelegenheit via Überweisung an das angegebene Konto rückerstattet. Falls es dringend ist bitte via Mail Bescheid geben unter vorstand@konglomerat.org";
 
-export type ReimbursementMode = "buchhaltung" | "member";
-
 const IBAN_PATTERN = /^[A-Z]{2}[0-9A-Z]{13,32}$/;
 const normalizeIban = (value: string) =>
   value.replace(/\s+/g, "").toUpperCase();
 
 export default function ReimbursementForm({
-  mode,
+  creatorName,
   defaultName = "",
+  ownCreditor = null,
+  canChooseRecipient = false,
 }: {
-  mode: ReimbursementMode;
-  /** Nur im Mitgliedermodus: vorbelegter Empfängername. */
+  /** Angemeldete Person; steht als „Erstellt von“ auf dem Eigenbeleg. */
+  creatorName: string;
+  /** Vorbelegter Name, wenn es keinen eigenen Kreditor gibt. */
   defaultName?: string;
+  /** Eigener Campai-Kreditor, vorausgewählt. */
+  ownCreditor?: CampaiContactCreditor | null;
+  /** Buchhaltungsrecht: darf einen anderen Kreditor wählen. */
+  canChooseRecipient?: boolean;
 }) {
-  const isMember = mode === "member";
   const emptyValues = (): FormValues => ({
     betreff: "",
     belegdatum: "",
-    empfaengerName: isMember ? defaultName : "",
+    empfaengerName: ownCreditor?.name ?? defaultName,
     iban: "",
     bic: "",
     positions: [emptyPosition()],
@@ -145,11 +172,13 @@ export default function ReimbursementForm({
     error?: string;
   } | null>(null);
 
-  // ── Creditor state ─────────────────────────────────────────────────────
+  // ── Empfänger ──────────────────────────────────────────────────────────
+  // „own“: die angemeldete Person. „other“: frei gewählter Kreditor, nur mit
+  // Buchhaltungsrecht.
+  const [recipient, setRecipient] = useState<"own" | "other">("own");
   const [creditorAccount, setCreditorAccount] = useState<number | null>(null);
   const [creditorName, setCreditorName] = useState("");
   const [showCreatePanel, setShowCreatePanel] = useState(false);
-  const [showUpdatePanel, setShowUpdatePanel] = useState(false);
 
   const handleCreditorSelect = useCallback((suggestion: Suggestion) => {
     setCreditorAccount(suggestion.account);
@@ -163,12 +192,23 @@ export default function ReimbursementForm({
     setShowCreatePanel(true);
   }, []);
 
-  const resetCreditor = useCallback(() => {
+  const chooseOwnRecipient = useCallback(() => {
+    setRecipient("own");
     setCreditorAccount(null);
     setCreditorName("");
     setShowCreatePanel(false);
-    setValue("empfaengerName", "", { shouldDirty: true });
+    setValue("empfaengerName", ownCreditor?.name ?? defaultName);
+  }, [defaultName, ownCreditor, setValue]);
+
+  const chooseOtherRecipient = useCallback(() => {
+    setRecipient("other");
+    setValue("empfaengerName", "");
   }, [setValue]);
+
+  // Eigener Kreditor ohne hinterlegte IBAN: Bankverbindung trotzdem abfragen,
+  // sonst weiß niemand, wohin überwiesen wird.
+  const askForIban =
+    recipient === "own" && (!ownCreditor || !ownCreditor.iban);
 
   useEffect(() => {
     let active = true;
@@ -176,10 +216,10 @@ export default function ReimbursementForm({
     const loadCostCenters = async () => {
       try {
         setCostCentersLoading(true);
+        // Erstatten lässt sich auf jede buchbare Kostenstelle; ob ein fremder
+        // Empfänger dazu passt, prüft die API.
         const response = await fetchJson<{ costCenters: CostCenterOption[] }>(
-          isMember
-            ? "/api/campai/cost-centers?forReimbursement=1"
-            : "/api/campai/cost-centers",
+          "/api/campai/cost-centers?forReimbursement=1",
         );
 
         if (!active) {
@@ -210,18 +250,78 @@ export default function ReimbursementForm({
     return () => {
       active = false;
     };
-  }, [isMember]);
+  }, []);
 
   const onSubmit = async (values: FormValues) => {
     setIsSubmitting(true);
     setResult(null);
 
     try {
-      const datei = await buildReceiptFile(selectedFiles);
-      if (!datei) {
+      if (selectedFiles.length === 0) {
         setResult({ error: "Bitte eine Belegdatei hochladen." });
         return;
       }
+
+      // Erst die Anhänge bündeln, damit der Eigenbeleg die Seitenzahl kennt.
+      const attachments = await mergeReceiptFilesToPdf(selectedFiles);
+      const attachmentPages = (
+        await PDFDocument.load(await attachments.arrayBuffer())
+      ).getPageCount();
+
+      const receiptNumber = createReceiptNumber(
+        RUECKERSTATTUNG_PDF,
+        values.belegdatum,
+      );
+      const costCenterLabels = [
+        ...new Set(
+          values.positions.map(
+            (position) =>
+              costCenters.find((cc) => cc.value === position.kostenstelle)
+                ?.label ?? position.kostenstelle,
+          ),
+        ),
+      ];
+      const recipientAccount =
+        recipient === "other" ? creditorAccount : (ownCreditor?.account ?? null);
+      if (recipient === "other" && !recipientAccount) {
+        setResult({ error: "Bitte einen Empfänger auswählen oder anlegen." });
+        return;
+      }
+      const receiverName =
+        recipient === "other"
+          ? creditorName || values.empfaengerName
+          : (ownCreditor?.name ?? values.empfaengerName);
+      const cover = await createReceiptPdf(
+        {
+          reason: "Rückerstattung",
+          occasion: values.betreff,
+          basis: values.positions
+            .map(
+              (position) =>
+                `${formatEuro(position.betragEuro)} € – ${position.beschreibung.trim()}`,
+            )
+            .join("\n"),
+          transactionDate: values.belegdatum,
+          amount: sumEuro(values.positions),
+          receiptNumber,
+          senderName: associationName,
+          senderArea: costCenterLabels.join(", "),
+          receiverName,
+          receiverAccount: recipientAccount ? String(recipientAccount) : undefined,
+          createdBy: creatorName,
+          totalPages: 1 + attachmentPages,
+        },
+        RUECKERSTATTUNG_PDF,
+      );
+      const datei = await mergeReceiptFilesToPdf(
+        [
+          new File([cover.bytes as BlobPart], cover.fileName, {
+            type: "application/pdf",
+          }),
+          attachments,
+        ],
+        cover.fileName,
+      );
 
       const bytes = new Uint8Array(await datei.arrayBuffer());
       const internalNote = values.notiz?.trim() ?? "";
@@ -234,17 +334,18 @@ export default function ReimbursementForm({
         body: JSON.stringify({
           betreff: values.betreff,
           belegdatum: values.belegdatum,
-          mode,
-          empfaengerName: values.empfaengerName,
-          ...(isMember
+          receiptNumber,
+          empfaengerName: receiverName,
+          creditorAccount: recipientAccount ?? undefined,
+          ...(askForIban
             ? { iban: normalizeIban(values.iban), bic: values.bic.trim() }
-            : { creditorAccount: creditorAccount ?? undefined }),
+            : {}),
           positions: values.positions,
           internalNote,
           tags,
           receiptFileBase64: bytesToBase64(bytes),
           receiptFileName: datei.name,
-          receiptFileContentType: datei.type || "application/octet-stream",
+          receiptFileContentType: "application/pdf",
         }),
       });
 
@@ -271,9 +372,15 @@ export default function ReimbursementForm({
 
       setSelectedFiles([]);
       setTags([]);
-      setCreditorAccount(null);
-      setCreditorName("");
-      setShowCreatePanel(false);
+      chooseOwnRecipient();
+    } catch (error) {
+      // Meist ein Anhang, den pdf-lib nicht lesen kann (z. B. verschlüsselt).
+      setResult({
+        error:
+          error instanceof Error
+            ? `Beleg-PDF konnte nicht erstellt werden: ${error.message}`
+            : "Beleg-PDF konnte nicht erstellt werden.",
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -281,24 +388,16 @@ export default function ReimbursementForm({
 
   return (
     <BookingPageShell>
-      {isMember ? (
-        <div className="space-y-2">
-          <PageTitle
-            backLink={{ href: "/account", label: "Zurück", preferHistory: true }}
-            title="Rückerstattung einreichen"
-            subTitle={REIMBURSEMENT_DESCRIPTION}
-          />
-          <p className="text-muted-foreground">
-            Pflichtfelder sind mit * markiert.
-          </p>
-        </div>
-      ) : (
-        <ReceiptsPageHeader
-          title="Rückerstattungen einreichen"
-          description={REIMBURSEMENT_DESCRIPTION}
-          helperText="Pflichtfelder sind mit * markiert."
+      <div className="space-y-2">
+        <PageTitle
+          backLink={{ href: "/account", label: "Zurück", preferHistory: true }}
+          title="Rückerstattung einreichen"
+          subTitle={REIMBURSEMENT_DESCRIPTION}
         />
-      )}
+        <p className="text-muted-foreground">
+          Pflichtfelder sind mit * markiert.
+        </p>
+      </div>
 
       {costCentersError ? (
         <div className="rounded-lg border border-warning-border bg-warning-soft px-4 py-3 text-sm text-foreground">
@@ -316,37 +415,69 @@ export default function ReimbursementForm({
 
         {/* 2. Wer erhält die Rückerstattung? */}
         <FormSection title="Wer erhält die Rückerstattung?" icon={faUser}>
-          {isMember ? (
-            <div className="grid gap-4 md:grid-cols-2">
-              <Field
-                label="Kontoinhaber*in"
-                required
-                error={errors.empfaengerName?.message}
-                autoComplete="name"
-                {...register("empfaengerName", {
-                  required: "Name ist erforderlich.",
-                })}
-              />
-              <Field
-                label="IBAN"
-                required
-                hint="Auf dieses Konto überweisen wir die Erstattung."
-                error={errors.iban?.message}
-                autoComplete="off"
-                placeholder="DE00 0000 0000 0000 0000 00"
-                {...register("iban", {
-                  required: "IBAN ist erforderlich.",
-                  validate: (value) =>
-                    IBAN_PATTERN.test(normalizeIban(value)) ||
-                    "Bitte eine gültige IBAN angeben.",
-                })}
-              />
-              <Field
-                label="BIC"
-                hint="Nur bei ausländischen Konten nötig."
-                autoComplete="off"
-                {...register("bic")}
-              />
+          {recipient === "own" ? (
+            <div className="space-y-4">
+              {ownCreditor ? (
+                <SelectedCreditorBadge
+                  account={ownCreditor.account}
+                  entityLabel="Dein Kreditorkonto"
+                  fallbackName={ownCreditor.name}
+                  onClear={canChooseRecipient ? chooseOtherRecipient : undefined}
+                />
+              ) : null}
+
+              {askForIban ? (
+                <div className="grid gap-4 md:grid-cols-3">
+                  {ownCreditor ? null : (
+                    <Field
+                      label="Kontoinhaber*in"
+                      required
+                      error={errors.empfaengerName?.message}
+                      autoComplete="name"
+                      {...register("empfaengerName", {
+                        required: "Name ist erforderlich.",
+                        shouldUnregister: true,
+                      })}
+                    />
+                  )}
+                  <Field
+                    label="IBAN"
+                    required
+                    hint={
+                      ownCreditor
+                        ? "Für dein Kreditorkonto ist keine IBAN hinterlegt."
+                        : "Auf dieses Konto überweisen wir die Erstattung."
+                    }
+                    error={errors.iban?.message}
+                    autoComplete="off"
+                    placeholder="DE00 0000 0000 0000 0000 00"
+                    {...register("iban", {
+                      required: "IBAN ist erforderlich.",
+                      validate: (value) =>
+                        IBAN_PATTERN.test(normalizeIban(value)) ||
+                        "Bitte eine gültige IBAN angeben.",
+                      shouldUnregister: true,
+                    })}
+                  />
+                  <Field
+                    label="BIC"
+                    hint="Nur bei ausländischen Konten nötig."
+                    autoComplete="off"
+                    {...register("bic", { shouldUnregister: true })}
+                  />
+                </div>
+              ) : null}
+
+              {canChooseRecipient ? (
+                <Button
+                  type="button"
+                  kind="secondary"
+                  size="small"
+                  onClick={chooseOtherRecipient}
+                >
+                  Anderen Empfänger wählen
+                </Button>
+              ) : null}
             </div>
           ) : (
             <div className="space-y-4">
@@ -363,20 +494,23 @@ export default function ReimbursementForm({
                   onCreateNew={handleCreateNew}
                   {...register("empfaengerName", {
                     required: "Empfängername ist erforderlich.",
+                    shouldUnregister: true,
                   })}
                 />
               </FieldShell>
 
-              {/* Creditor selected badge */}
               {creditorAccount ? (
                 <SelectedCreditorBadge
                   account={creditorAccount}
                   fallbackName={creditorName}
-                  onClear={resetCreditor}
+                  onClear={() => {
+                    setCreditorAccount(null);
+                    setCreditorName("");
+                    setValue("empfaengerName", "");
+                  }}
                 />
               ) : null}
 
-              {/* Create creditor panel */}
               {showCreatePanel && !creditorAccount ? (
                 <CreditorCreatePanel
                   initialName={creditorName}
@@ -388,6 +522,15 @@ export default function ReimbursementForm({
                   }}
                 />
               ) : null}
+
+              <Button
+                type="button"
+                kind="secondary"
+                size="small"
+                onClick={chooseOwnRecipient}
+              >
+                {ownCreditor ? "Zurück zu deinem Kreditorkonto" : "Zurück zu dir"}
+              </Button>
             </div>
           )}
         </FormSection>
@@ -395,7 +538,7 @@ export default function ReimbursementForm({
         {/* 3. Belegangaben */}
         <FormSection title="Belegangaben" icon={faFolderOpen}>
           <div className="space-y-5">
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid gap-4 md:grid-cols-3">
               <Field
                 label="Anlass"
                 required
@@ -417,9 +560,15 @@ export default function ReimbursementForm({
                   required: "Das Transaktionsdatum ist erforderlich.",
                 })}
               />
-            </div>
 
-            <ReceiptTagField value={tags} onChange={setTags} reservedCount={1} />
+              {/* Nebensache, darum nur ein Drittel der Breite. */}
+              <ReceiptTagField
+                value={tags}
+                onChange={setTags}
+                reservedCount={1}
+                hint="Optional."
+              />
+            </div>
 
             {/* Einzelne Positionen */}
             <div className="space-y-4 border-t border-border pt-5">
@@ -517,14 +666,9 @@ export default function ReimbursementForm({
 
         <div className="flex flex-wrap items-center gap-3">
           <div className="mr-auto flex flex-wrap items-center gap-3">
-            {isMember && result && !result.error ? (
+            {result && !result.error ? (
               <p className="text-sm text-foreground">
-                Danke! Deine Rückerstattung ist eingereicht.
-              </p>
-            ) : null}
-            {!isMember && result?.id ? (
-              <p className="text-sm text-foreground">
-                In Campai gespeichert: {result.id}
+                Danke! Die Rückerstattung ist eingereicht.
               </p>
             ) : null}
 
@@ -542,7 +686,7 @@ export default function ReimbursementForm({
               type="button"
               kind="secondary"
               size="large"
-              href={isMember ? "/account" : "/receipts"}
+              href="/account"
             >
               Abbrechen
             </Button>
