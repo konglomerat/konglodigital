@@ -88,3 +88,10 @@ export function ShopInfo() {
     </section>
   );
 }
+
+/** Ein Produktbild als og:image, mit Maßen, sobald das CMS sie kennt. */
+export const shareImageMetadata = (image: ShopImage) => ({
+  url: image.url,
+  alt: image.alt,
+  ...(image.width && image.height ? { width: image.width, height: image.height } : {}),
+});

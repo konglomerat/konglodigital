@@ -16,11 +16,47 @@ import { loadShopProducts } from "@/lib/shop/products";
 import { isPurchasable } from "@/lib/shop/types";
 
 import ProductCardCta from "./ProductCardCta";
-import { productPriceText, productStatusBadge, ShopInfo, ShopPicture } from "./ShopParts";
+import {
+  productPriceText,
+  productStatusBadge,
+  shareImageMetadata,
+  ShopInfo,
+  ShopPicture,
+} from "./ShopParts";
 import Badge from "@/components/knglmrt/Badge";
 
-export const metadata: Metadata = {
-  title: "Shop",
+const SHOP_DESCRIPTION =
+  "Schwibbögen und Merch aus den Werkstätten des Konglomerat e.V. – online bestellen, in Dresden abholen.";
+
+/**
+ * Vorschau für geteilte Shop-Links: das Bild des ersten Produkts, das eins
+ * hat (bestellbare zuerst, in der Reihenfolge des Shops).
+ */
+export const generateMetadata = async (): Promise<Metadata> => {
+  const products = await loadShopProducts().catch(() => []);
+  const image = [...products.filter(isPurchasable), ...products].find(
+    (product) => product.shareImage,
+  )?.shareImage;
+  return {
+    title: "Shop",
+    description: SHOP_DESCRIPTION,
+    alternates: { canonical: "/shop" },
+    openGraph: {
+      type: "website",
+      url: "/shop",
+      title: "Konglomerat Shop",
+      description: SHOP_DESCRIPTION,
+      siteName: "Konglomerat Shop",
+      locale: "de_DE",
+      ...(image ? { images: [shareImageMetadata(image)] } : {}),
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: "Konglomerat Shop",
+      description: SHOP_DESCRIPTION,
+      ...(image ? { images: [image.url] } : {}),
+    },
+  };
 };
 
 const pick = <T extends string>(value: unknown, allowed: readonly { key: T }[], fallback: T): T =>

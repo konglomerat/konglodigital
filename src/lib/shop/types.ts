@@ -36,6 +36,12 @@ export type ShopProduct = {
   /** Kostenstelle 2 in Campai (Werkbereich), auf die der Erlös gebucht wird. */
   costCenter2: number;
   images: ShopImage[];
+  /**
+   * Vorschaubild für geteilte Links (WhatsApp, Signal, Telegram …): der
+   * 1200×630-Zuschnitt „og“ des ersten Produktbilds aus dem CMS, sonst das
+   * Original. null ohne Bild.
+   */
+  shareImage: ShopImage | null;
   variants: ShopVariant[];
   description: string[];
   specs: Array<{ label: string; value: string }>;

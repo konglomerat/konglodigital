@@ -29,6 +29,7 @@ const product = (overrides: Partial<ShopProduct> = {}): ShopProduct => ({
   maxPerOrder: 10,
   costCenter2: 59,
   images: [],
+  shareImage: null,
   variants: [],
   description: [],
   specs: [],

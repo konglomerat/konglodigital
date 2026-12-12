@@ -8,7 +8,7 @@ import Notice from "@/components/knglmrt/Notice";
 import { SHOP_DEFAULT_FAQ } from "@/lib/shop/config";
 import { loadShopProduct } from "@/lib/shop/products";
 
-import { ProductBadges, productPriceText, ShopInfo } from "../ShopParts";
+import { ProductBadges, productPriceText, shareImageMetadata, ShopInfo } from "../ShopParts";
 import ProductBuyBox from "./ProductBuyBox";
 import { type ShopLightboxImage, ShopLightbox, ZoomableShopPicture } from "./ShopLightbox";
 
@@ -16,9 +16,31 @@ type Params = Promise<{ slug: string }>;
 
 export const generateMetadata = async ({ params }: { params: Params }): Promise<Metadata> => {
   const product = await loadShopProduct((await params).slug).catch(() => null);
-  return product
-    ? { title: product.title, description: product.teaser || product.subtitle }
-    : { title: "Produkt nicht gefunden" };
+  if (!product) return { title: "Produkt nicht gefunden" };
+  const description = product.teaser || product.subtitle || undefined;
+  const url = `/shop/${product.slug}`;
+  // Ohne eigene Angaben erbte die Seite die Vorschau der Startseite
+  // (Titel, Bild und URL „/“) — geteilte Produktlinks zeigten das Produkt nicht.
+  return {
+    title: product.title,
+    description,
+    alternates: { canonical: url },
+    openGraph: {
+      type: "website",
+      url,
+      title: `${product.title} · Konglomerat Shop`,
+      description,
+      siteName: "Konglomerat Shop",
+      locale: "de_DE",
+      ...(product.shareImage ? { images: [shareImageMetadata(product.shareImage)] } : {}),
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: `${product.title} · Konglomerat Shop`,
+      description,
+      ...(product.shareImage ? { images: [product.shareImage.url] } : {}),
+    },
+  };
 };
 
 export default async function ShopProductPage({ params }: Readonly<{ params: Params }>) {
