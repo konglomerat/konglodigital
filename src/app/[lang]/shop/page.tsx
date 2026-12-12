@@ -62,9 +62,6 @@ export default async function ShopPage({
         <h1 className="m-0 font-display text-[length:var(--ui-size-title)] leading-[var(--ui-line-title)] font-black text-foreground">
           Konglomerat Shop
         </h1>
-        <p className="knglmrt-lead m-0 max-w-[60ch]">
-          Sachen aus unseren Werkstätten, abzuholen bei uns in Dresden.
-        </p>
         <p className="m-0">
           Keine Sorge, wir möchten nur dein Geld{" "}
           <em className="font-wide italic">…für den guten Zweck.</em>
