@@ -9,19 +9,12 @@ export const SHOP_PICKUP = {
 
 export const SHOP_PICKUP_LINE = `${SHOP_PICKUP.name}, ${SHOP_PICKUP.street}, ${SHOP_PICKUP.city}`;
 
-export const SHOP_CATEGORIES = [
-  { key: "alle", label: "Alle Produkte" },
-  { key: "schwibboegen", label: "Schwibbögen" },
-  { key: "merch", label: "Merch" },
-] as const;
-
 export const SHOP_FILTERS = [
   { key: "alle", label: "Alle" },
   { key: "verfuegbar", label: "Verfügbar" },
   { key: "bald", label: "Bald erhältlich" },
 ] as const;
 
-export type ShopCategoryKey = (typeof SHOP_CATEGORIES)[number]["key"];
 export type ShopFilterKey = (typeof SHOP_FILTERS)[number]["key"];
 
 /** Gilt, wenn ein Produkt im CMS keine eigenen Fragen hat. */
