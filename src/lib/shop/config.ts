@@ -9,19 +9,12 @@ export const SHOP_PICKUP = {
 
 export const SHOP_PICKUP_LINE = `${SHOP_PICKUP.name}, ${SHOP_PICKUP.street}, ${SHOP_PICKUP.city}`;
 
-export const SHOP_CATEGORIES = [
-  { key: "alle", label: "Alle Produkte" },
-  { key: "schwibboegen", label: "Schwibbögen" },
-  { key: "merch", label: "Merch" },
-] as const;
-
 export const SHOP_FILTERS = [
   { key: "alle", label: "Alle" },
   { key: "verfuegbar", label: "Verfügbar" },
   { key: "bald", label: "Bald erhältlich" },
 ] as const;
 
-export type ShopCategoryKey = (typeof SHOP_CATEGORIES)[number]["key"];
 export type ShopFilterKey = (typeof SHOP_FILTERS)[number]["key"];
 
 /** Gilt, wenn ein Produkt im CMS keine eigenen Fragen hat. */
@@ -58,6 +51,16 @@ export const SHOP_LEGAL_LINKS = {
   widerruf: "/widerruf",
   datenschutz: "/datenschutz",
 } as const;
+
+/**
+ * Vorkasse: Zahlungsziel der Campai-Rechnung in Tagen. Einen Tag danach geht
+ * eine Zahlungserinnerung mit Nachfrist raus; ist die um und Campai meldet
+ * weiter einen offenen Betrag, wird die Bestellung storniert und gibt ihren
+ * Bestand frei.
+ */
+export const VORKASSE_DUE_DAYS = 14;
+export const VORKASSE_REMINDER_AFTER_DAYS = VORKASSE_DUE_DAYS + 1;
+export const VORKASSE_GRACE_DAYS = 7;
 
 /** Unbezahlte PayPal-Bestellungen halten den Bestand so lange fest. */
 export const PAYPAL_RESERVATION_MINUTES = 120;

@@ -23,6 +23,7 @@ import {
   resolveTaxCode19,
 } from "@/lib/campai-sales";
 
+import { VORKASSE_DUE_DAYS } from "./config";
 import { formatEuro, includedVatCents, SHOP_VAT_RATE } from "./format";
 import { historyEntry, updateOrder } from "./store";
 import { DEFAULT_COST_CENTER2, type ShopOrder } from "./types";
@@ -273,7 +274,7 @@ export const ensureShopInvoice = async (order: ShopOrder): Promise<ShopOrder> =>
     isNet: false,
     deliveryDateType: "delivery",
     receiptDate: today(),
-    dueDate: dateAfterDays(isPaypal ? 0 : 14),
+    dueDate: dateAfterDays(isPaypal ? 0 : VORKASSE_DUE_DAYS),
     deliveryDate: today(),
     email: order.email,
     // Die Bestellbestätigung schickt der Shop selbst; Campai verschickt nichts.

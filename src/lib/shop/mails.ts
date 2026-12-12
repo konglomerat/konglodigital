@@ -1,13 +1,16 @@
-// Mails des Shops per SMTP: Bestellbestätigung, Zahlung eingegangen,
-// abholbereit, Warteliste („jetzt erhältlich“) und die Info an den Verein.
+// Mails des Shops per SMTP: Bestellbestätigung (mit AGB und
+// Widerrufsbelehrung als PDF), Zahlung eingegangen, Zahlungserinnerung,
+// Storno, abholbereit, Warteliste („jetzt erhältlich“) und die Info an den
+// Verein.
 // Texte zuerst als Klartext; die HTML-Fassung entsteht daraus.
 import "server-only";
 
 import { type SmtpAttachment, sendSmtpMail } from "@/lib/smtp-mail";
 
 import { loadShopBankDetails } from "./campai";
-import { SHOP_PICKUP_LINE } from "./config";
+import { SHOP_PICKUP_LINE, VORKASSE_DUE_DAYS } from "./config";
 import { formatEuro, includedVatCents, SHOP_VAT_RATE } from "./format";
+import { loadShopLegalAttachments } from "./legal";
 import type { ShopOrder, ShopProduct, ShopWaitlistEntry } from "./types";
 
 const escapeHtml = (value: string) =>
@@ -60,31 +63,47 @@ const itemLines = (order: ShopOrder) =>
 export const transferReference = (order: ShopOrder) =>
   order.campai.paymentReference ?? order.campai.invoiceNumber ?? order.number;
 
+const bankLines = async (order: ShopOrder) => {
+  const bank = await loadShopBankDetails();
+  return bank
+    ? [
+        `Empfänger: ${bank.holder}`,
+        `IBAN: ${bank.iban}`,
+        bank.bic ? `BIC: ${bank.bic}` : "",
+        `Betrag: ${formatEuro(order.totalCents)}`,
+        `Verwendungszweck: ${transferReference(order)}`,
+      ]
+        .filter(Boolean)
+        .join("\n")
+    : [`Betrag: ${formatEuro(order.totalCents)}`, `Verwendungszweck: ${transferReference(order)}`].join("\n");
+};
+
+const dateLabel = (value: Date) =>
+  new Intl.DateTimeFormat("de-DE", { dateStyle: "long", timeZone: "Europe/Berlin" }).format(value);
+
+/**
+ * Die Vertragsbestätigung. AGB und Widerrufsbelehrung hängen als PDF an
+ * (§ 312f BGB); fehlen sie, geht die Mail trotzdem raus und der Verein
+ * bekommt Bescheid, damit er sie nachschickt.
+ */
 export const mailOrderConfirmation = async (
   order: ShopOrder,
   orderUrl: string,
   invoice?: SmtpAttachment | null,
 ) => {
-  const bank = order.paymentMethod === "vorkasse" ? await loadShopBankDetails() : null;
   const isVorkasse = order.paymentMethod === "vorkasse";
+  const [legal, bank] = await Promise.all([
+    loadShopLegalAttachments(),
+    isVorkasse ? bankLines(order) : Promise.resolve(""),
+  ]);
   const text = [
     `Hallo ${order.firstName},`,
-    `danke für deine Bestellung ${order.number} im Konglomerat-Shop.`,
+    `danke für deine Bestellung ${order.number} im Konglomerat-Shop. Hiermit bestätigen wir deine Bestellung.`,
     itemLines(order),
     isVorkasse
       ? [
-          "Bitte überweise den Betrag auf unser Konto:",
-          bank
-            ? [
-                `Empfänger: ${bank.holder}`,
-                `IBAN: ${bank.iban}`,
-                bank.bic ? `BIC: ${bank.bic}` : "",
-                `Betrag: ${formatEuro(order.totalCents)}`,
-                `Verwendungszweck: ${transferReference(order)}`,
-              ]
-                .filter(Boolean)
-                .join("\n")
-            : `Verwendungszweck: ${transferReference(order)}`,
+          `Bitte überweise den Betrag innerhalb von ${VORKASSE_DUE_DAYS} Tagen auf unser Konto:`,
+          bank,
           "Sobald das Geld da ist, legen wir deine Bestellung zurück und schreiben dir, wann du sie abholen kannst.",
         ].join("\n\n")
       : [
@@ -95,11 +114,66 @@ export const mailOrderConfirmation = async (
           .filter(Boolean)
           .join(" "),
     `Abholung: ${SHOP_PICKUP_LINE}. Wir versenden nicht.`,
+    legal.attachments.length > 0
+      ? "Unsere AGB und die Widerrufsbelehrung mit dem Muster-Widerrufsformular hängen als PDF an – bitte heb sie auf."
+      : "",
     `Deine Bestellung jederzeit ansehen: ${orderUrl}`,
     "Viele Grüße\ndie vielen Gesichter des Konglomerat e.V.",
-  ].join("\n\n");
-  return send(order.email, `Deine Bestellung ${order.number}`, text, invoice ? [invoice] : undefined);
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  const attachments = [...(invoice ? [invoice] : []), ...legal.attachments];
+  const result = await send(
+    order.email,
+    `Deine Bestellung ${order.number}`,
+    text,
+    attachments.length > 0 ? attachments : undefined,
+  );
+  if (legal.missing.length > 0) {
+    await mailShopTeam(
+      `Shop: Rechtstexte fehlen in der Bestätigung ${order.number}`,
+      `In der Bestellbestätigung an ${order.email} fehlt: ${legal.missing.join(", ")}.\n\nDie Texte kommen aus den CMS-Seiten „agb“ und „widerruf“. Bitte prüfen und der Kundschaft die fehlenden Texte per Mail (als PDF oder im Mailtext) nachschicken.`,
+    ).catch(() => null);
+  }
+  return result;
 };
+
+/** Vorkasse: Die Zahlungsfrist ist um. Setzt eine Nachfrist bis `deadline`. */
+export const mailPaymentReminder = async (order: ShopOrder, orderUrl: string, deadline: Date) =>
+  send(
+    order.email,
+    `Zahlungserinnerung: ${order.number}`,
+    [
+      `Hallo ${order.firstName},`,
+      `für deine Bestellung ${order.number} vom ${dateLabel(new Date(order.createdAt))} ist bei uns noch keine Zahlung angekommen.`,
+      itemLines(order),
+      `Bitte überweise den Betrag bis zum ${dateLabel(deadline)}:`,
+      await bankLines(order),
+      "Kommt bis dahin nichts an, stornieren wir die Bestellung und geben die Sachen wieder frei. Hast du schon überwiesen, ist alles gut – dann haben sich unsere Nachrichten gekreuzt.",
+      `Bestellung ansehen: ${orderUrl}`,
+      "Viele Grüße\ndie vielen Gesichter des Konglomerat e.V.",
+    ].join("\n\n"),
+  );
+
+export type ShopCancelReason = "unpaid" | "paypal_denied";
+
+export const mailOrderCancelled = (order: ShopOrder, orderUrl: string, reason: ShopCancelReason) =>
+  send(
+    order.email,
+    `Bestellung storniert: ${order.number}`,
+    [
+      `Hallo ${order.firstName},`,
+      reason === "unpaid"
+        ? `für deine Bestellung ${order.number} ist auch nach unserer Erinnerung keine Zahlung angekommen. Wir haben sie deshalb storniert.`
+        : `PayPal hat die Zahlung für deine Bestellung ${order.number} abgelehnt. Wir haben die Bestellung deshalb storniert; abgebucht wurde nichts.`,
+      itemLines(order),
+      reason === "unpaid"
+        ? "Hast du inzwischen doch überwiesen, melde dich bitte kurz bei uns – dann klären wir das."
+        : "Du kannst gern noch einmal bestellen, mit einer anderen Zahlungsquelle oder per Vorkasse.",
+      `Bestellung ansehen: ${orderUrl}`,
+      "Viele Grüße\ndie vielen Gesichter des Konglomerat e.V.",
+    ].join("\n\n"),
+  );
 
 export const mailPaymentReceived = (
   order: ShopOrder,

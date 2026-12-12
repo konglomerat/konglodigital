@@ -1,6 +1,8 @@
 // Typen des Shops, für Server und Browser. Produkte kommen aus dem
 // Payload-CMS (shop-products), Bestellungen und Warteliste aus Supabase.
 
+import { VORKASSE_DUE_DAYS } from "./config";
+
 export type ShopCategory = "schwibboegen" | "merch";
 export type ShopProductStatus = "available" | "soon" | "soldout";
 
@@ -34,6 +36,12 @@ export type ShopProduct = {
   /** Kostenstelle 2 in Campai (Werkbereich), auf die der Erlös gebucht wird. */
   costCenter2: number;
   images: ShopImage[];
+  /**
+   * Vorschaubild für geteilte Links (WhatsApp, Signal, Telegram …): der
+   * 1200×630-Zuschnitt „og“ des ersten Produktbilds aus dem CMS, sonst das
+   * Original. null ohne Bild.
+   */
+  shareImage: ShopImage | null;
   variants: ShopVariant[];
   description: string[];
   specs: Array<{ label: string; value: string }>;
@@ -137,6 +145,8 @@ export type ShopOrder = {
   paypalOrderId: string | null;
   paypalCaptureId: string | null;
   paidAt: string | null;
+  /** Vorkasse: wann die Zahlungserinnerung verschickt wurde. */
+  paymentRemindedAt: string | null;
   campai: ShopOrderCampai;
   history: ShopOrderHistoryEntry[];
   lastError: string | null;
@@ -189,3 +199,9 @@ export const PAYMENT_METHOD_LABEL: Record<ShopPaymentMethod, string> = {
   paypal: "PayPal",
   vorkasse: "Vorkasse",
 };
+
+/** Vorkasse über dem Zahlungsziel und noch offen. Für die Verwaltung. */
+export const isVorkasseOverdue = (order: ShopOrder, now = Date.now()) =>
+  order.paymentMethod === "vorkasse" &&
+  order.status === "awaiting_payment" &&
+  now - new Date(order.createdAt).getTime() > VORKASSE_DUE_DAYS * 24 * 60 * 60 * 1000;

@@ -17,6 +17,7 @@ import { formatEuro, includedVatCents, isValidEmail, SHOP_VAT_RATE } from "@/lib
 import type { ShopCustomerType, ShopPaymentMethod } from "@/lib/shop/types";
 import type { ShopOrderResponse } from "@/app/api/shop/orders/route";
 import type { ShopCouponCheckResponse } from "@/app/api/shop/coupons/check/route";
+import type { ShopCancelResponse } from "@/app/api/shop/orders/[token]/cancel/route";
 
 import { useShopCart } from "../ShopCart";
 
@@ -112,8 +113,15 @@ function PaymentCard({
 
 export default function CheckoutForm({
   paypalAvailable,
-  paypalCancelled,
-}: Readonly<{ paypalAvailable: boolean; paypalCancelled: boolean }>) {
+  paypalReturn,
+  abandonedOrderToken,
+}: Readonly<{
+  paypalAvailable: boolean;
+  /** Zurück von PayPal ohne Zahlung. */
+  paypalReturn: "abgebrochen" | "abgelehnt" | null;
+  /** Die liegen gebliebene Bestellung; wird storniert, damit Bestand und Gutschein frei sind. */
+  abandonedOrderToken: string | null;
+}>) {
   const router = useRouter();
   const { ready, rows, lines, totalCents } = useShopCart();
   const [form, setForm] = useState<Form>(EMPTY);
@@ -132,6 +140,34 @@ export default function CheckoutForm({
   const [checkingCoupon, setCheckingCoupon] = useState(false);
   const linesRef = useRef(lines);
   linesRef.current = lines;
+  const releasing = useRef(false);
+
+  // Die abgebrochene PayPal-Bestellung stornieren. Ohne das hielte sie
+  // Bestand und Gutschein bis zum Ablauf der Reservierung fest, und ein
+  // neuer Versuch scheiterte an „ausverkauft“ oder „aufgebraucht“.
+  useEffect(() => {
+    if (!abandonedOrderToken || releasing.current) return;
+    releasing.current = true;
+    void (async () => {
+      const result = (await fetch(
+        `/api/shop/orders/${encodeURIComponent(abandonedOrderToken)}/cancel`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reason: paypalReturn }),
+        },
+      )
+        .then((response) => response.json())
+        .catch(() => null)) as ShopCancelResponse | null;
+      if (result?.ok && "redirect" in result) {
+        // Doch bezahlt (etwa in einem zweiten Tab).
+        router.replace(result.redirect);
+        return;
+      }
+      // Token aus der Adresse nehmen, damit ein Neuladen nichts wiederholt.
+      router.replace(`/shop/kasse?paypal=${paypalReturn ?? "abgebrochen"}`, { scroll: false });
+    })();
+  }, [abandonedOrderToken, paypalReturn, router]);
 
   const errors = tried
     ? { ...localErrors(form, customerType, pickup, terms), ...serverErrors }
@@ -432,15 +468,20 @@ export default function CheckoutForm({
         <span className="-mt-2 self-end text-muted-foreground">
           inkl. {SHOP_VAT_RATE} % MwSt. ({formatEuro(includedVatCents(payableCents))})
         </span>
-        {paypalCancelled ? (
+        {paypalReturn ? (
           <span className="text-pretty">
-            Die PayPal-Zahlung wurde abgebrochen. Du kannst es noch einmal versuchen oder Vorkasse wählen.
+            {paypalReturn === "abgelehnt"
+              ? "PayPal hat die Zahlung abgelehnt, es wurde nichts abgebucht."
+              : "Die PayPal-Zahlung wurde abgebrochen."}{" "}
+            Du kannst es noch einmal versuchen oder Vorkasse wählen.
           </span>
         ) : null}
         {submitError ? <span className="text-primary">{submitError}</span> : null}
         {errors.cart ? <span className="text-primary">{errors.cart}</span> : null}
         <Button kind="emphasis" fullWidth className="mt-2" loading={submitting} onClick={submit}>
-          {payment === "paypal" ? "Weiter zu PayPal" : "Zahlungspflichtig bestellen"}
+          {/* § 312j Abs. 3 BGB: Der Knopf, der die Bestellung abschickt, muss
+              die Zahlungspflicht eindeutig nennen — auch wenn danach PayPal kommt. */}
+          {payment === "paypal" ? "Zahlungspflichtig bestellen – weiter zu PayPal" : "Zahlungspflichtig bestellen"}
         </Button>
         <Button href="/shop/warenkorb" kind="tertiary" size="small" className="self-start">
           Zurück zum Warenkorb

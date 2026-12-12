@@ -24,7 +24,7 @@ export default async function ShopOrdersPage() {
       <SubPageTitle
         ressort="shop"
         title="Bestellungen"
-        subTitle="Bezahlte Bestellungen packen, Abholung ankündigen, abgeholt markieren. Vorkasse wird beim Öffnen mit Campai abgeglichen."
+        subTitle="Bezahlte Bestellungen packen, Abholung ankündigen, abgeholt markieren. Vorkasse wird beim Öffnen mit Campai abgeglichen; nach Ablauf der Zahlungsfrist erinnert der Shop selbst und storniert nach einer Nachfrist."
       />
       {orders ? (
         <OrdersClient initialOrders={orders} />

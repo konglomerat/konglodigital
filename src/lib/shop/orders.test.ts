@@ -29,6 +29,7 @@ const product = (overrides: Partial<ShopProduct> = {}): ShopProduct => ({
   maxPerOrder: 10,
   costCenter2: 59,
   images: [],
+  shareImage: null,
   variants: [],
   description: [],
   specs: [],
@@ -93,6 +94,7 @@ describe("Warenkorb nachrechnen", () => {
     expect(result).toEqual({
       ok: true,
       totalCents: 7500,
+      stock: {},
       items: [
         {
           productId: "p1",

@@ -68,6 +68,26 @@ const toImage = (
   };
 };
 
+type MediaSize = { url?: string | null; width?: number | null; height?: number | null };
+
+/**
+ * Der „og“-Zuschnitt (1200×630, siehe apps/cms Media) eines Bilds. Messenger
+ * zeigen große Originale oft gar nicht an; der Zuschnitt ist klein genug und
+ * hat das Seitenverhältnis, das sie erwarten.
+ */
+const toShareImage = (
+  value: PayloadMedia | number | string | null | undefined,
+  fallbackAlt: string,
+): ShopImage | null => {
+  const image = toImage(value, fallbackAlt);
+  if (!image || !value || typeof value !== "object") return image;
+  const og = (value.sizes as Record<string, MediaSize | undefined> | undefined)?.og;
+  const url = resolvePayloadMediaUrl(og?.url ?? null);
+  return url
+    ? { url, alt: image.alt, width: og?.width ?? 1200, height: og?.height ?? 630 }
+    : image;
+};
+
 const paragraphs = (value: string | null | undefined) =>
   (value ?? "")
     .split(/\n\s*\n/)
@@ -108,6 +128,10 @@ const normalize = (raw: RawShopProduct): ShopProduct | null => {
     images: (raw.images ?? [])
       .map((image) => toImage(image, title))
       .filter((image): image is ShopImage => Boolean(image)),
+    shareImage:
+      (raw.images ?? [])
+        .map((image) => toShareImage(image, title))
+        .find((image): image is ShopImage => Boolean(image)) ?? null,
     variants: (raw.variants ?? [])
       .map((variant) => ({
         label: variant.label?.trim() ?? "",

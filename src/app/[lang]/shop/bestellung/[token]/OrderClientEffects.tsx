@@ -29,6 +29,7 @@ export default function OrderClientEffects({
     needsCapture ? "working" : "idle",
   );
   const [message, setMessage] = useState<string | null>(null);
+  const [declined, setDeclined] = useState(false);
 
   useEffect(() => {
     if (placed && ready) clear();
@@ -53,6 +54,8 @@ export default function OrderClientEffects({
           return;
         }
         setState("error");
+        // 402: PayPal hat abgelehnt; 502 heißt nur „nicht erreichbar“.
+        setDeclined(response.status === 402);
         setMessage(result && !result.ok ? result.error : "Die Zahlung ließ sich nicht prüfen.");
       } catch {
         setState("error");
@@ -81,7 +84,14 @@ export default function OrderClientEffects({
         <Notice tone="rosa" faceNumber={14}>
           {message}
         </Notice>
-        <Button href="/shop/kasse" kind="secondary" size="small">
+        {/* Mit Token: Die Kasse storniert die offene Bestellung (nachdem sie
+            bei PayPal geprüft hat, dass nichts eingezogen wurde), damit der
+            neue Versuch nicht am eigenen reservierten Bestand scheitert. */}
+        <Button
+          href={`/shop/kasse?paypal=${declined ? "abgelehnt" : "abgebrochen"}&bestellung=${encodeURIComponent(token)}`}
+          kind="secondary"
+          size="small"
+        >
           Zurück zur Kasse
         </Button>
       </div>
