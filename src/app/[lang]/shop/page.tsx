@@ -21,7 +21,6 @@ import Badge from "@/components/knglmrt/Badge";
 
 export const metadata: Metadata = {
   title: "Shop",
-  description: "Sachen aus unseren Werkstätten, abzuholen bei uns in Dresden.",
 };
 
 const pick = <T extends string>(value: unknown, allowed: readonly { key: T }[], fallback: T): T =>
