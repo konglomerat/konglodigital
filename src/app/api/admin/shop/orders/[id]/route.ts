@@ -65,6 +65,11 @@ export const POST = async (
         return done(mailed, mailed.campai.invoiceMailedAt ? "Bezahlt, Rechnung verschickt." : "Bezahlt.");
       }
       case "mark-paid": {
+        // PayPal-Zahlungen kommen über Capture und Webhook; von Hand gäbe es
+        // weder Capture-ID noch Campai-Buchung.
+        if (order.paymentMethod !== "vorkasse") {
+          return fail(409, "PayPal-Bestellungen werden über PayPal als bezahlt markiert, nicht von Hand.");
+        }
         const paid = await updateOrder(
           order.id,
           { status: "paid", paidAt: new Date().toISOString() },

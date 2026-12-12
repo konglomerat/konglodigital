@@ -11,6 +11,7 @@ import { cn } from "@/components/knglmrt/FieldShell";
 import Textarea from "@/components/knglmrt/Textarea";
 import { formatEuro } from "@/lib/shop/format";
 import {
+  isVorkasseOverdue,
   ORDER_STATUS_LABEL,
   PAYMENT_METHOD_LABEL,
   type ShopOrder,
@@ -97,6 +98,7 @@ function OrderRow({
         <span className="knglmrt-num md:text-right">{formatEuro(order.totalCents)}</span>
         <span className="flex flex-wrap items-center gap-1.5 md:justify-end">
           <Badge tone={STATUS_TONE[order.status]}>{ORDER_STATUS_LABEL[order.status]}</Badge>
+          {isVorkasseOverdue(order) ? <Badge tone="offen">Überfällig</Badge> : null}
           {order.lastError ? <Badge tone="offen">Fehler</Badge> : null}
         </span>
       </button>
@@ -112,6 +114,12 @@ function OrderRow({
                 {PAYMENT_METHOD_LABEL[order.paymentMethod]}
                 {order.paidAt ? ` · bezahlt ${dateTime(order.paidAt)}` : ""}
               </dd>
+              {order.paymentRemindedAt ? (
+                <>
+                  <dt className="text-muted-foreground">Erinnert</dt>
+                  <dd className="m-0">{dateTime(order.paymentRemindedAt)}</dd>
+                </>
+              ) : null}
               <dt className="text-muted-foreground">E-Mail</dt>
               <dd className="m-0 break-all">
                 <a href={`mailto:${order.email}`}>{order.email}</a>

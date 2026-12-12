@@ -93,6 +93,7 @@ describe("Warenkorb nachrechnen", () => {
     expect(result).toEqual({
       ok: true,
       totalCents: 7500,
+      stock: {},
       items: [
         {
           productId: "p1",

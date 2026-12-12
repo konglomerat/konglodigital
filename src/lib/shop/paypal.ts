@@ -6,7 +6,9 @@
 // Ablauf: Bestellung anlegen → PayPal-Order (intent CAPTURE) → Weiterleitung
 // zum approve-Link → Rückkehr auf /shop/bestellung/{token}?paypal=return →
 // Capture auf dem Server. Der Webhook PAYMENT.CAPTURE.COMPLETED fängt den
-// Fall ab, dass jemand nach dem Bezahlen den Tab schließt.
+// Fall ab, dass jemand nach dem Bezahlen den Tab schließt. Bricht jemand bei
+// PayPal ab, führt cancel_url mit dem Bestell-Token zurück zur Kasse, die die
+// Bestellung dann storniert und Bestand und Gutschein sofort freigibt.
 import "server-only";
 
 import type { ShopOrder } from "./types";
@@ -100,7 +102,7 @@ const money = (cents: number) => ({
   value: (cents / 100).toFixed(2),
 });
 
-type PaypalOrder = {
+export type PaypalOrder = {
   id: string;
   status: string;
   links?: Array<{ href: string; rel: string }>;
@@ -149,7 +151,7 @@ export const createPaypalOrder = async (order: ShopOrder, siteUrl: string) => {
             shipping_preference: "NO_SHIPPING",
             user_action: "PAY_NOW",
             return_url: `${siteUrl}/shop/bestellung/${order.publicToken}?paypal=return`,
-            cancel_url: `${siteUrl}/shop/kasse?paypal=abgebrochen`,
+            cancel_url: `${siteUrl}/shop/kasse?paypal=abgebrochen&bestellung=${order.publicToken}`,
           },
         },
       },
@@ -172,13 +174,15 @@ export const createPaypalOrder = async (order: ShopOrder, siteUrl: string) => {
 
 export type PaypalCaptureResult =
   | { status: "completed"; captureId: string; amountCents: number }
-  | { status: "pending" }
+  | { status: "pending"; captureId: string }
   | { status: "not_approved" }
   | { status: "failed"; message: string };
 
-const readCapture = (order: PaypalOrder | null): PaypalCaptureResult => {
-  const capture = order?.purchase_units?.[0]?.payments?.captures?.[0];
-  if (!capture) return { status: "not_approved" };
+type PaypalCapture = NonNullable<
+  NonNullable<NonNullable<PaypalOrder["purchase_units"]>[number]["payments"]>["captures"]
+>[number];
+
+const describeCapture = (capture: PaypalCapture): PaypalCaptureResult => {
   if (capture.status === "COMPLETED") {
     return {
       status: "completed",
@@ -186,15 +190,27 @@ const readCapture = (order: PaypalOrder | null): PaypalCaptureResult => {
       amountCents: Math.round(Number(capture.amount?.value ?? "0") * 100),
     };
   }
-  if (capture.status === "PENDING") return { status: "pending" };
+  if (capture.status === "PENDING") return { status: "pending", captureId: capture.id };
   return { status: "failed", message: `PayPal-Status ${capture.status}` };
 };
 
+/** Das Capture einer PayPal-Order, falls es eins gibt: abgeschlossen vor offen vor dem Rest. */
+export const findPaypalCapture = (order: PaypalOrder | null): PaypalCaptureResult | null => {
+  const captures = order?.purchase_units?.flatMap((unit) => unit.payments?.captures ?? []) ?? [];
+  const capture =
+    captures.find((entry) => entry.status === "COMPLETED") ??
+    captures.find((entry) => entry.status === "PENDING") ??
+    captures[0];
+  return capture ? describeCapture(capture) : null;
+};
+
+/** Liest eine PayPal-Order; null, wenn PayPal sie nicht (mehr) kennt. */
 export const getPaypalOrder = async (paypalOrderId: string) => {
   const result = await paypalFetch<PaypalOrder>(
     `/v2/checkout/orders/${encodeURIComponent(paypalOrderId)}`,
     { method: "GET" },
   );
+  if (result.status === 404) return null;
   if (!result.ok) {
     throw new Error(`PayPal-Bestellung nicht lesbar (HTTP ${result.status}).`);
   }
@@ -202,21 +218,19 @@ export const getPaypalOrder = async (paypalOrderId: string) => {
 };
 
 /**
- * Zieht das Geld ein. Mehrfach aufrufbar: Ist die Order schon eingezogen
- * (zweiter Tab, Webhook war schneller), liefert sie das bestehende Capture.
+ * Zieht das Geld ein. Nur für Orders im Status APPROVED aufrufen —
+ * settlePaypalOrder prüft das vorher.
  */
-export const capturePaypalOrder = async (
-  paypalOrderId: string,
-): Promise<PaypalCaptureResult> => {
+const capturePaypalOrder = async (paypalOrderId: string): Promise<PaypalCaptureResult> => {
   const result = await paypalFetch<PaypalOrder & { details?: Array<{ issue?: string }> }>(
     `/v2/checkout/orders/${encodeURIComponent(paypalOrderId)}/capture`,
     { method: "POST", body: {}, requestId: `shop-capture-${paypalOrderId}` },
   );
-  if (result.ok) return readCapture(result.data);
+  if (result.ok) return findPaypalCapture(result.data) ?? { status: "not_approved" };
 
   const issue = result.data?.details?.[0]?.issue;
   if (issue === "ORDER_ALREADY_CAPTURED") {
-    return readCapture(await getPaypalOrder(paypalOrderId));
+    return findPaypalCapture(await getPaypalOrder(paypalOrderId)) ?? { status: "not_approved" };
   }
   if (issue === "ORDER_NOT_APPROVED" || issue === "PAYER_ACTION_REQUIRED") {
     return { status: "not_approved" };
@@ -228,6 +242,25 @@ export const capturePaypalOrder = async (
     status: "failed",
     message: `PayPal-Capture fehlgeschlagen (HTTP ${result.status}${issue ? `, ${issue}` : ""}).`,
   };
+};
+
+/**
+ * Bringt eine PayPal-Order zum Abschluss. Mehrfach aufrufbar: Zuerst liest
+ * sie die Order bei PayPal und nimmt ein vorhandenes Capture (zweiter Tab,
+ * Webhook war schneller, PayPal hat eine geprüfte Zahlung inzwischen
+ * freigegeben). Nur eine freigegebene Order ohne Capture wird eingezogen.
+ *
+ * Wichtig, weil PayPal auf denselben PayPal-Request-Id sechs Stunden lang die
+ * erste Antwort wiederholt: Ein zweiter Capture-Aufruf nach „pending“ bekäme
+ * immer wieder „pending“, auch wenn die Zahlung längst durch ist.
+ */
+export const settlePaypalOrder = async (paypalOrderId: string): Promise<PaypalCaptureResult> => {
+  const order = await getPaypalOrder(paypalOrderId);
+  if (!order) return { status: "not_approved" };
+  const existing = findPaypalCapture(order);
+  if (existing) return existing;
+  if (order.status === "APPROVED") return capturePaypalOrder(paypalOrderId);
+  return { status: "not_approved" };
 };
 
 /** Prüft die Signatur eines Webhooks bei PayPal (verify-webhook-signature). */

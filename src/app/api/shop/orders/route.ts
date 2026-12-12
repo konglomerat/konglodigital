@@ -23,7 +23,7 @@ import {
   type CheckoutErrors,
 } from "@/lib/shop/orders";
 import { createPaypalOrder, isPaypalConfigured } from "@/lib/shop/paypal";
-import { historyEntry, insertOrder, updateOrder } from "@/lib/shop/store";
+import { historyEntry, insertOrder, OrderConflictError, updateOrder } from "@/lib/shop/store";
 
 export const dynamic = "force-dynamic";
 
@@ -99,8 +99,15 @@ export const POST = async (request: NextRequest) => {
       couponCode: coupon.couponCode,
       discountCents: coupon.discountCents,
       totalCents: coupon.totalCents,
-    });
+    }, priced.stock);
   } catch (error) {
+    // Eine parallele Bestellung hat das letzte Stück oder die letzte
+    // Einlösung des Gutscheins bekommen.
+    if (error instanceof OrderConflictError) {
+      return error.kind === "coupon"
+        ? fail(409, error.message, { couponCode: error.message })
+        : fail(409, error.message, { cart: error.message });
+    }
     console.error("[shop] Bestellung nicht gespeichert", error);
     return fail(502, "Die Bestellung konnte nicht gespeichert werden. Bitte versuche es später noch einmal.");
   }

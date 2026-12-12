@@ -59,6 +59,16 @@ export const SHOP_LEGAL_LINKS = {
   datenschutz: "/datenschutz",
 } as const;
 
+/**
+ * Vorkasse: Zahlungsziel der Campai-Rechnung in Tagen. Einen Tag danach geht
+ * eine Zahlungserinnerung mit Nachfrist raus; ist die um und Campai meldet
+ * weiter einen offenen Betrag, wird die Bestellung storniert und gibt ihren
+ * Bestand frei.
+ */
+export const VORKASSE_DUE_DAYS = 14;
+export const VORKASSE_REMINDER_AFTER_DAYS = VORKASSE_DUE_DAYS + 1;
+export const VORKASSE_GRACE_DAYS = 7;
+
 /** Unbezahlte PayPal-Bestellungen halten den Bestand so lange fest. */
 export const PAYPAL_RESERVATION_MINUTES = 120;
 

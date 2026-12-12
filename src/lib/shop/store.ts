@@ -53,6 +53,7 @@ const mapOrder = (row: Record<string, unknown>): ShopOrder => ({
   paypalOrderId: (row.paypal_order_id as string | null) ?? null,
   paypalCaptureId: (row.paypal_capture_id as string | null) ?? null,
   paidAt: (row.paid_at as string | null) ?? null,
+  paymentRemindedAt: (row.payment_reminded_at as string | null) ?? null,
   campai: (row.campai as ShopOrderCampai | null) ?? {},
   history: (row.history as ShopOrderHistoryEntry[] | null) ?? [],
   lastError: (row.last_error as string | null) ?? null,
@@ -94,10 +95,29 @@ export type NewShopOrder = {
   totalCents: number;
 };
 
-export const insertOrder = async (order: NewShopOrder) => {
-  const { data, error } = await createSupabaseAdminClient()
-    .from(ORDERS)
-    .insert({
+/**
+ * Bestand oder Gutschein reichten beim Anlegen nicht mehr: Eine andere
+ * Bestellung war schneller. `kind` sagt, welches Feld der Kasse betroffen ist.
+ */
+export class OrderConflictError extends Error {
+  readonly kind: "stock" | "coupon";
+
+  constructor(kind: "stock" | "coupon", message: string) {
+    super(message);
+    this.name = "OrderConflictError";
+    this.kind = kind;
+  }
+}
+
+/**
+ * Legt die Bestellung an. Bestand und Gutscheinlimit prüft die Datenbank
+ * dabei selbst unter einer Sperre (shop_place_order), sodass zwei
+ * gleichzeitige Bestellungen nicht beide das letzte Stück bekommen.
+ * `stock`: Gesamtbestand laut CMS je Produkt-ID, nur begrenzte Produkte.
+ */
+export const insertOrder = async (order: NewShopOrder, stock: Record<string, number>) => {
+  const { data, error } = await createSupabaseAdminClient().rpc("shop_place_order", {
+    p_order: {
       payment_method: order.paymentMethod,
       customer_type: order.customerType,
       company_name: order.customerType === "company" ? order.companyName : null,
@@ -118,10 +138,30 @@ export const insertOrder = async (order: NewShopOrder) => {
           ? [historyEntry(`Gutschein ${order.couponCode} eingelöst (−${(order.discountCents / 100).toFixed(2)} €)`, order.email)]
           : []),
       ],
-    })
-    .select("*")
-    .single();
-  if (error) throw error;
+    },
+    p_stock: stock,
+    p_paypal_reservation_minutes: PAYPAL_RESERVATION_MINUTES,
+  });
+  if (error) {
+    if (error.message === "shop_stock") {
+      const [productId, left] = String(error.details ?? "").split("|");
+      const title = order.items.find((item) => item.productId === productId)?.title ?? "Ein Artikel";
+      const remaining = Number(left);
+      throw new OrderConflictError(
+        "stock",
+        remaining > 0
+          ? `Von ${title} sind nur noch ${remaining} Stück da.`
+          : `${title} ist gerade ausverkauft.`,
+      );
+    }
+    if (error.message === "shop_coupon_exhausted") {
+      throw new OrderConflictError("coupon", "Dieser Gutschein ist schon aufgebraucht.");
+    }
+    if (error.message === "shop_coupon_unknown") {
+      throw new OrderConflictError("coupon", "Diesen Gutscheincode kennen wir nicht.");
+    }
+    throw error;
+  }
   return mapOrder(data as Record<string, unknown>);
 };
 
@@ -175,11 +215,40 @@ export const listAwaitingVorkasseOrders = async () => {
   return (data ?? []).map((row) => mapOrder(row as Record<string, unknown>));
 };
 
+/**
+ * Setzt den Erinnerungszeitpunkt nur, wenn noch keiner gesetzt ist. Wer ihn
+ * bekommt, verschickt die Mail — so geht auch bei zwei Servern nur eine raus.
+ */
+export const claimPaymentReminder = async (id: string) => {
+  const remindedAt = new Date().toISOString();
+  const { data, error } = await createSupabaseAdminClient()
+    .from(ORDERS)
+    .update({ payment_reminded_at: remindedAt, updated_at: remindedAt })
+    .eq("id", id)
+    .eq("status", "awaiting_payment")
+    .is("payment_reminded_at", null)
+    .select("*")
+    .maybeSingle();
+  if (error) throw error;
+  return data ? mapOrder(data as Record<string, unknown>) : null;
+};
+
+/** Nimmt die Erinnerung zurück, wenn die Mail nicht rausging. */
+export const releasePaymentReminder = async (id: string, remindedAt: string) => {
+  const { error } = await createSupabaseAdminClient()
+    .from(ORDERS)
+    .update({ payment_reminded_at: null, updated_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("payment_reminded_at", remindedAt);
+  if (error) throw error;
+};
+
 export type OrderPatch = Partial<{
   status: ShopOrderStatus;
   paypalOrderId: string | null;
   paypalCaptureId: string | null;
   paidAt: string | null;
+  paymentRemindedAt: string | null;
   campai: ShopOrderCampai;
   lastError: string | null;
 }>;
@@ -202,6 +271,7 @@ export const updateOrder = async (
   if (patch.paypalOrderId !== undefined) row.paypal_order_id = patch.paypalOrderId;
   if (patch.paypalCaptureId !== undefined) row.paypal_capture_id = patch.paypalCaptureId;
   if (patch.paidAt !== undefined) row.paid_at = patch.paidAt;
+  if (patch.paymentRemindedAt !== undefined) row.payment_reminded_at = patch.paymentRemindedAt;
   if (patch.campai !== undefined) row.campai = patch.campai;
   if (patch.lastError !== undefined) row.last_error = patch.lastError;
 
@@ -220,7 +290,10 @@ export const updateOrder = async (
 
 /**
  * PayPal-Bestellungen, die nie bezahlt wurden, geben ihren Bestand wieder
- * frei. Läuft beim Lesen des Bestands, damit kein Cron nötig ist.
+ * frei. Läuft beim Lesen des Bestands, damit kein Cron nötig ist. Prüft
+ * PayPal eine Zahlung noch (Capture „pending“, die ID steht schon an der
+ * Bestellung), bleibt die Reservierung, bis der Webhook das Ergebnis meldet.
+ * shop_place_order in der Datenbank wendet dieselbe Regel an.
  */
 export const expireStalePaypalOrders = async () => {
   const cutoff = new Date(
@@ -231,6 +304,7 @@ export const expireStalePaypalOrders = async () => {
     .update({ status: "expired", updated_at: new Date().toISOString() })
     .eq("status", "awaiting_payment")
     .eq("payment_method", "paypal")
+    .is("paypal_capture_id", null)
     .lt("created_at", cutoff);
   if (error) throw error;
 };

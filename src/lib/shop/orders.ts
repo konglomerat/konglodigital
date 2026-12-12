@@ -14,11 +14,17 @@ import { formatEuro, isValidEmail } from "./format";
 import {
   invoiceAttachment,
   mailInvoice,
+  mailOrderCancelled,
   mailOrderConfirmation,
   mailPaymentReceived,
   mailShopTeam,
 } from "./mails";
-import { capturePaypalOrder } from "./paypal";
+import {
+  findPaypalCapture,
+  getPaypalOrder,
+  settlePaypalOrder,
+  type PaypalCaptureResult,
+} from "./paypal";
 import { loadShopProductsFresh } from "./products";
 import {
   getCouponByCode,
@@ -131,13 +137,23 @@ export const readCartLines = (raw: unknown): CartLine[] =>
  */
 export const priceCart = async (
   lines: CartLine[],
-): Promise<{ ok: true; items: ShopOrderItem[]; totalCents: number } | { ok: false; error: string }> => {
+): Promise<
+  | {
+      ok: true;
+      items: ShopOrderItem[];
+      totalCents: number;
+      /** Gesamtbestand laut CMS je begrenztem Produkt; die Datenbank prüft damit beim Anlegen erneut. */
+      stock: Record<string, number>;
+    }
+  | { ok: false; error: string }
+> => {
   if (lines.length === 0) return { ok: false, error: "Dein Warenkorb ist leer." };
 
   const products = await loadShopProductsFresh();
   const byId = new Map(products.map((product) => [product.id, product]));
   const items: ShopOrderItem[] = [];
   const qtyByProduct = new Map<string, number>();
+  const stock: Record<string, number> = {};
 
   for (const line of lines) {
     const product = byId.get(line.productId);
@@ -167,6 +183,7 @@ export const priceCart = async (
       };
     }
     qtyByProduct.set(product.id, total);
+    if (product.stock !== null) stock[product.id] = product.stock;
     items.push({
       productId: product.id,
       slug: product.slug,
@@ -179,7 +196,7 @@ export const priceCart = async (
   }
 
   const totalCents = items.reduce((sum, item) => sum + item.unitCents * item.qty, 0);
-  return { ok: true, items, totalCents };
+  return { ok: true, items, totalCents, stock };
 };
 
 export type CouponResult =
@@ -321,21 +338,51 @@ export type CompletePaypalResult =
  * Nach der Rückkehr von PayPal oder per Webhook: Geld einziehen, Bestellung
  * als bezahlt markieren, Campai und Mails anstoßen. Mehrfach aufrufbar; nur
  * der erste Aufruf, der den Status wechselt, verschickt Mails.
+ *
+ * `knownCapture`: Ein verifizierter Webhook PAYMENT.CAPTURE.COMPLETED bringt
+ * das Capture schon mit; dann fragt die Funktion PayPal nicht noch einmal.
+ *
+ * Stornierte Bestellungen werden nie eingezogen. Ist trotzdem Geld da (die
+ * Kundschaft hat in einem zweiten Tab bezahlt, während der erste abbrach),
+ * gilt die Bestellung als bezahlt und der Verein bekommt Bescheid.
  */
 export const completePaypalOrder = async (
   order: ShopOrder,
   runAfter: (task: () => Promise<unknown>) => void,
+  knownCapture?: PaypalCaptureResult,
 ): Promise<CompletePaypalResult> => {
-  if (order.status !== "awaiting_payment" && order.status !== "expired") {
+  if (PAID_STATUSES.includes(order.status)) {
     return { status: "paid", order };
   }
   if (!order.paypalOrderId) {
     return { status: "failed", order, message: "Zu dieser Bestellung gibt es keine PayPal-Zahlung." };
   }
 
-  const capture = await capturePaypalOrder(order.paypalOrderId);
+  const wasCancelled = order.status === "cancelled";
+  const capture =
+    knownCapture ??
+    (wasCancelled
+      ? (findPaypalCapture(await getPaypalOrder(order.paypalOrderId)) ?? { status: "not_approved" as const })
+      : await settlePaypalOrder(order.paypalOrderId));
+
+  if (wasCancelled && capture.status !== "completed") {
+    return { status: "failed", order, message: "Diese Bestellung wurde storniert." };
+  }
   if (capture.status === "not_approved") return { status: "not_approved", order };
-  if (capture.status === "pending") return { status: "pending", order };
+  if (capture.status === "pending") {
+    // Mit der Capture-ID verfällt die Reservierung nicht mehr; das Ergebnis
+    // der Prüfung meldet PayPal per Webhook.
+    if (order.paypalCaptureId === capture.captureId) return { status: "pending", order };
+    const marked = await updateOrder(
+      order.id,
+      { paypalCaptureId: capture.captureId },
+      {
+        history: historyEntry(`PayPal prüft die Zahlung (${capture.captureId})`),
+        onlyIfStatus: ["awaiting_payment", "expired"],
+      },
+    );
+    return { status: "pending", order: marked ?? order };
+  }
   if (capture.status === "failed") {
     await updateOrder(order.id, { lastError: capture.message }, {
       history: historyEntry(`PayPal: ${capture.message}`),
@@ -349,6 +396,7 @@ export const completePaypalOrder = async (
     );
   }
 
+  const late = order.status !== "awaiting_payment";
   const paid = await updateOrder(
     order.id,
     {
@@ -357,9 +405,14 @@ export const completePaypalOrder = async (
       paidAt: new Date().toISOString(),
     },
     {
-      history: historyEntry(`Per PayPal bezahlt (${capture.captureId})`),
-      // Auch eine abgelaufene Reservierung nehmen wir, wenn das Geld da ist.
-      onlyIfStatus: ["awaiting_payment", "expired"],
+      history: historyEntry(
+        wasCancelled
+          ? `Per PayPal bezahlt, obwohl die Bestellung storniert war (${capture.captureId})`
+          : `Per PayPal bezahlt (${capture.captureId})`,
+      ),
+      // Auch eine abgelaufene oder eben stornierte Reservierung nehmen wir,
+      // wenn das Geld da ist.
+      onlyIfStatus: ["awaiting_payment", "expired", "cancelled"],
     },
   );
   if (!paid) {
@@ -372,10 +425,81 @@ export const completePaypalOrder = async (
     await mailPaidOrder(synced);
     await mailShopTeam(
       `Shop: neue Bestellung ${paid.number} (PayPal, bezahlt)`,
-      describeOrderForTeam(synced),
+      [
+        ...(late
+          ? [
+              `Achtung: Die Zahlung kam an, als die Bestellung schon ${wasCancelled ? "storniert" : "abgelaufen"} war. Ihr Bestand war zwischendurch frei – bitte prüfen, ob noch genug da ist.`,
+              "",
+            ]
+          : []),
+        describeOrderForTeam(synced),
+      ].join("\n"),
     ).catch(() => null);
   });
   return { status: "paid", order: paid };
+};
+
+export type CancelPaypalResult =
+  | { status: "cancelled"; order: ShopOrder }
+  | { status: "paid" | "pending"; order: ShopOrder }
+  | { status: "unchanged"; order: ShopOrder };
+
+/**
+ * Die Kundschaft kommt ohne Zahlung von PayPal zurück (abgebrochen oder
+ * Zahlung abgelehnt): Bestellung stornieren, damit Bestand und Gutschein
+ * sofort wieder frei sind und nicht erst nach Ablauf der Reservierung.
+ * Vorher fragt sie PayPal, ob doch schon Geld geflossen ist — dann wird die
+ * Bestellung stattdessen abgeschlossen. Wirft, wenn PayPal nicht antwortet;
+ * die Bestellung verfällt dann wie bisher von selbst.
+ */
+export const cancelUnpaidPaypalOrder = async (
+  order: ShopOrder,
+  reason: string,
+  runAfter: (task: () => Promise<unknown>) => void,
+): Promise<CancelPaypalResult> => {
+  if (order.paymentMethod !== "paypal" || order.status !== "awaiting_payment") {
+    return { status: "unchanged", order };
+  }
+  if (order.paypalOrderId) {
+    const existing = findPaypalCapture(await getPaypalOrder(order.paypalOrderId));
+    if (existing && existing.status !== "failed") {
+      const result = await completePaypalOrder(order, runAfter, existing);
+      if (result.status === "paid" || result.status === "pending") {
+        return { status: result.status, order: result.order };
+      }
+      return { status: "unchanged", order: result.order };
+    }
+  }
+  const cancelled = await updateOrder(
+    order.id,
+    { status: "cancelled" },
+    { history: historyEntry(reason, order.email), onlyIfStatus: ["awaiting_payment"] },
+  );
+  return cancelled
+    ? { status: "cancelled", order: cancelled }
+    : { status: "unchanged", order: (await getOrder(order.id)) ?? order };
+};
+
+/**
+ * PayPal hat eine zunächst geprüfte Zahlung abgelehnt (Webhook
+ * PAYMENT.CAPTURE.DENIED/DECLINED): stornieren und Bescheid geben.
+ * Gibt die stornierte Bestellung zurück, oder null, wenn sich nichts geändert hat.
+ */
+export const failPaypalOrder = async (order: ShopOrder, message: string) => {
+  const cancelled = await updateOrder(
+    order.id,
+    { status: "cancelled", lastError: message },
+    { history: historyEntry(message), onlyIfStatus: ["awaiting_payment", "expired"] },
+  );
+  if (!cancelled) return null;
+  await mailOrderCancelled(cancelled, orderUrl(cancelled), "paypal_denied").catch((error) =>
+    console.error(`[shop] Stornomail ${cancelled.number} nicht verschickt`, error),
+  );
+  await mailShopTeam(
+    `Shop: PayPal-Zahlung zu ${cancelled.number} abgelehnt`,
+    `${message}\n\nDie Bestellung ist storniert, der Bestand wieder frei.\n\n${describeOrderForTeam(cancelled)}`,
+  ).catch(() => null);
+  return cancelled;
 };
 
 export const describeOrderForTeam = (order: ShopOrder) =>
