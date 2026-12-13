@@ -14,6 +14,20 @@ import { type ShopLightboxImage, ShopLightbox, ZoomableShopPicture } from "./Sho
 
 type Params = Promise<{ slug: string }>;
 
+// Beschreibung und Antworten sind Klartext aus dem CMS; Web-Adressen darin
+// werden zu Links.
+function LinkedText({ text }: { text: string }) {
+  return text.split(/(https?:\/\/[^\s]+[^\s.,;:!?)»“"])/g).map((part, index) =>
+    index % 2 === 1 ? (
+      <a key={index} href={part} target="_blank" rel="noreferrer" className="break-all text-primary underline">
+        {part}
+      </a>
+    ) : (
+      part
+    ),
+  );
+}
+
 export const generateMetadata = async ({ params }: { params: Params }): Promise<Metadata> => {
   const product = await loadShopProduct((await params).slug).catch(() => null);
   if (!product) return { title: "Produkt nicht gefunden" };
@@ -107,7 +121,7 @@ export default async function ShopProductPage({ params }: Readonly<{ params: Par
               <h2 className="knglmrt-card-title m-0">Beschreibung</h2>
               {product.description.map((paragraph) => (
                 <p key={paragraph} className="m-0 max-w-[60ch] text-pretty">
-                  {paragraph}
+                  <LinkedText text={paragraph} />
                 </p>
               ))}
             </div>
@@ -189,7 +203,9 @@ export default async function ShopProductPage({ params }: Readonly<{ params: Par
                   −
                 </span>
               </summary>
-              <p className="m-0 max-w-[64ch] pb-4 text-pretty">{entry.answer}</p>
+              <p className="m-0 max-w-[64ch] pb-4 text-pretty">
+                <LinkedText text={entry.answer} />
+              </p>
             </details>
           ))}
         </section>
