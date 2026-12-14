@@ -30,7 +30,7 @@ test('database enforces private storage, exclusive leases and exactly one durabl
     sql(readFileSync(new URL('../supabase/migrations/20261024150000_printer_automation.sql', import.meta.url), 'utf8'));
     sql(readFileSync(new URL('../supabase/migrations/20261024190000_printer_material.sql', import.meta.url), 'utf8'));
     sql(readFileSync(new URL('../supabase/migrations/20261130193000_printer_series_pause.sql', import.meta.url), 'utf8'));
-    for (const migration of ['20261130200000_printer_clearance_notice', '20261130203000_telegram_clearance_check','20261201150000_printer_production', '20261202120000_printer_camera_position']) {
+    for (const migration of ['20261130200000_printer_clearance_notice', '20261130203000_telegram_clearance_check','20261201150000_printer_production', '20261202120000_printer_camera_position','20261214120000_printer_tablet']) {
       sql(readFileSync(new URL(`../supabase/migrations/${migration}.sql`, import.meta.url), 'utf8'));
     }
     const user = '11111111-1111-1111-1111-111111111111';
@@ -109,6 +109,38 @@ test('database enforces private storage, exclusive leases and exactly one durabl
     const nextRevision = sql('select revision from public.printer_automations');
     sql("update public.printer_automations set lease_until=now()-interval '1 second'");
     assert.equal(sql(`select public.reserve_printer_automation_run('printer','${tokenA}',${nextRevision},'dddddddd-dddd-dddd-dddd-dddddddddddd')`), 'f');
+    configure('off');
+    const rev = () => sql('select revision from public.printer_automations');
+    const start = (runs, version=rev()) => sql(`select public.tablet_series('printer',${version},'${user}','${template}',${runs},null,false)`);
+    const before = rev();
+    assert.equal(start(-1),'t');
+    assert.equal(start(2,before),'f');
+    assert.equal(start(2),'f');
+    sql(`select public.claim_printer_automation('printer','${tokenA}')`);
+    assert.equal(sql(`select public.reserve_printer_automation_run('printer','${tokenA}',${rev()},'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee')`),'t');
+    assert.equal(sql("select endless, remaining_runs from printer_automations"),'t|1');
+    assert.equal(start(0),'t');
+    assert.equal(sql("select endless, remaining_runs from printer_automations"),'f|0');
+    sql("update printer_automations set phase='watching',mode='armed'");
+    assert.equal(sql("select mode from printer_automations"),'off');
+    assert.throws(()=>sql("set role authenticated; select * from printer_inventory_queue"));
+    observe('77','Clips',false);
+    const review = (task, quantity) => sql(`select public.tablet_review(id,'printer','${user}',
+      '[{"name":"Clips","quantity":${quantity},"resource":"${template}"}]') from printer_production where task_id='${task}'`);
+    assert.equal(review(77,30),'t');
+    assert.equal(review(77,30),'f');
+    assert.equal(review(2,30),'f');
+    assert.equal(sql("select delta from printer_inventory_queue"),'30');
+    sql(`update printer_production set items='[{"name":"Clips","quantity":28}]' where task_id='77'`);
+    assert.equal(sql("select sum(delta) from printer_inventory_queue"),'28');
+    assert.equal(sql("select delta from printer_inventory_due_entries"),'30');
+    sql("update printer_inventory_queue set booked_at=now() where delta=30");
+    assert.equal(sql("select delta from printer_inventory_due_entries"),'-2');
+    observe('78','Clips',false);
+    sql(`update printer_production set items='[{"name":"Clips","quantity":30}]', outcome='good' where task_id='78'`);
+    assert.equal(sql("select sum(delta) from printer_inventory_queue"),'58');
+    sql(`update printer_production set items='[]', outcome='failed' where task_id='77'`);
+    assert.equal(sql("select sum(delta) from printer_inventory_queue"),'30');
   } finally {
     if (started) execFileSync(pg('pg_ctl'), ['-D', cluster, '-m', 'immediate', '-w', 'stop'], { stdio: 'ignore' });
     rmSync(directory, { recursive: true, force: true });

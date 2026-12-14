@@ -143,3 +143,50 @@ export async function readHistoryDraftFile(file: HistoryDraftFile) {
   if (createHash("sha256").update(bytes).digest("hex") !== file.sha256) throw new Error("Draft file changed");
   return bytes;
 }
+
+// Immutable, private snapshots. A later manual or worker image must never
+// replace the plate that was present when this particular job finished.
+type CompletionImage = { capturedAt: string; jpeg: string };
+const completionPath = (printer: string, job: string) =>
+  location(JSON.stringify([printer, job]), "completion");
+const maxCompletionDelay = 4 * 60_000;
+
+export async function saveCompletionPhoto(
+  printer: string,
+  target: { key: string; title: string; finishedAt: string },
+  frame: { jpeg: Buffer; capturedAt: string },
+) {
+  const age = Date.parse(frame.capturedAt) - Date.parse(target.finishedAt);
+  if (!Number.isFinite(age) || age < -2000 || age > maxCompletionDelay) return;
+  const jpeg = await sharp(frame.jpeg, { limitInputPixels: 12_000_000 })
+    .resize({ width: 1440, withoutEnlargement: true }).jpeg({quality: 85}).toBuffer();
+  const file = completionPath(printer, target.key);
+  await fs.mkdir(root(), {recursive:true, mode:0o700});
+  const temp = file + "." + randomUUID();
+  try {
+    await fs.writeFile(temp, JSON.stringify({capturedAt:frame.capturedAt, jpeg:jpeg.toString("base64")}),
+      {mode:0o600, flag:"wx"});
+    const link = async (dest: string) => {
+      try { await fs.link(temp, dest); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    };
+    await link(file);
+    // The production observer folds a local automation job into its run UUID.
+    // Repeats retain their own local key. Never replace the original run.
+    const run = /^konglo-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?:\.gcode(?:\.3mf)?)?$/i.exec(target.title);
+    if (target.key.startsWith("local") && run) await link(completionPath(printer, "run:" + run[1].toLowerCase()));
+  } finally { await fs.rm(temp, {force:true}); }
+}
+
+export async function readCompletionPhoto(row: {
+  printer_id: string; task_id: string | null; job_key: string; finished_at: string;
+}) {
+  const file = completionPath(row.printer_id, row.task_id ? "task:" + row.task_id : row.job_key);
+  const photo = await read<CompletionImage>(file, 6 * 1024 * 1024);
+  if (!photo) return null;
+  if (!row.task_id && row.job_key.startsWith("run:")) {
+    const gap = Math.abs(Date.parse(photo.capturedAt) - Date.parse(row.finished_at));
+    if (!Number.isFinite(gap) || gap > maxCompletionDelay) return null;
+  }
+  return photo;
+}
