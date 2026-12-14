@@ -8,7 +8,7 @@ import { usesNativeDetection } from "./native-detection";
 import { createOpenAIClient } from "@/lib/openai";
 import { capturePrinterImage } from "./bridge";
 import { isFreshPrinterState, normalizePrinterModel } from "./decision";
-import { recordVisionUsage } from "./local-state";
+import { recordVisionUsage, saveCompletionPhoto } from "./local-state";
 import { printerBedVisionModel } from "./vision";
 
 import { syncTelegramCards } from "./telegram-status";
@@ -20,7 +20,8 @@ const directory = () => path.resolve(process.env.PRINTER_AUTOMATION_DATA_DIR || 
 const statePath = () => path.join(directory(), "status.json");
 type Check = { nativeFindings?: string[]; job: string; progress: number; incident: boolean; checkedAt: string; result: string };
 type ObservedPrint = { startedAt?: string; taskId?: string; localKey?: string; name?: string; active?: boolean };
-type State = { pendingProduction?: Record<string, Parameters<typeof recordFinishedPrint>>; recordedProduction?: Record<string,string>; completionJobs?: Record<string, ObservedPrint>; nativeCheckedAt?: number; startedAt: number; printers: Record<string, Check>; active: number; completedAt?: string };
+type Completion = { key: string; finishedAt: string; title: string };
+type State = { photoTargets?: Record<string, Completion>; pendingProduction?: Record<string, Parameters<typeof recordFinishedPrint>>; recordedProduction?: Record<string,string>; completionJobs?: Record<string, ObservedPrint>; nativeCheckedAt?: number; startedAt: number; printers: Record<string, Check>; active: number; completedAt?: string };
 export type WarningTarget = { printerId: string; jobKey: string; name: string };
 type Alert = { target?: WarningTarget; printerName?: string; jpeg?: string; caption: string };
 
@@ -126,6 +127,8 @@ async function observePrintJobs(printers: BambuPrinter[], state: State, now: num
     if (!isFreshPrinterState(p, now)) continue;
     const prior = jobs[p.id];
     const terminated = ["FAILED","FAILURE","CANCELLED","CANCELED"].includes(p.rawStatus ?? "");
+    const targets = state.photoTargets ??= {};
+    if (terminated || p.status !== "idle") delete targets[p.id];
     const completed = p.finishedJobId || p.finishedJobName !== undefined;
     if (terminated || completed) {
       const title = p.finishedJobName || p.jobName || (prior?.active ? prior.name : undefined);
@@ -133,6 +136,10 @@ async function observePrintJobs(printers: BambuPrinter[], state: State, now: num
       const task = p.finishedJobId || p.jobId || (same ? prior?.taskId : undefined);
       const key = task ? "task:" + task : same ? prior?.localKey : undefined;
       if (key && title) {
+        // Keep the first transition to finished, even if a camera retry sees only idle.
+        if (!terminated && prior && (prior.active || (task && prior.taskId !== task)) && targets[p.id]?.key !== key) {
+          targets[p.id] = { key, title, finishedAt: p.statusObservedAt! };
+        }
         const receipt = JSON.stringify([p.id,key,terminated]);
         if (state.recordedProduction?.[p.id] !== receipt) {
           (state.pendingProduction ??= {})[receipt] ??= [p.id,key,task,title,same ? prior?.startedAt : undefined,p.statusObservedAt!,terminated];
@@ -171,7 +178,7 @@ async function observePrintJobs(printers: BambuPrinter[], state: State, now: num
   }
 }
 
-async function processCompletionPhotos(printers: BambuPrinter[]) {
+async function processCompletionPhotos(printers: BambuPrinter[], targets: Record<string, Completion>) {
   const dir = directory();
   const names = (await fs.readdir(dir)).filter(n => /^completion-(?:watch|ready)-(?:[1-9]\d{0,23}|local[a-f0-9-]{36})\.json$/.test(n));
   for (const name of names) {
@@ -202,6 +209,15 @@ async function processCompletionPhotos(printers: BambuPrinter[]) {
       }
       if (!request.jpeg) {
         const frame = await capturePrinterImage(request.printerId);
+        const target = targets[request.printerId];
+        const expected = taskId.startsWith("local") ? taskId : "task:" + taskId;
+        const observed = printers.find(p => p.id === request.printerId);
+        if (target?.key === expected && observed?.status === "idle"
+          && (!observed.finishedJobId || observed.finishedJobId === taskId)
+          && (!observed.finishedJobName || observed.finishedJobName === target.title)) {
+          await saveCompletionPhoto(request.printerId, target, frame)
+            .catch(() => console.warn("Abschlussfoto konnte nicht archiviert werden", request.printerId));
+        }
         const time = new Date(frame.capturedAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin" });
         await writeJson(ready, { caption: `${request.caption}\nKamerabild vom ${time}`, jpeg: frame.jpeg.toString("base64") } satisfies Alert);
       }
@@ -324,7 +340,7 @@ async function tick() {
       } catch { console.warn("Druckergebnis wartet auf Datenbank."); break; }
     }
     await syncProductionHistory(printers, now).catch(() => console.warn("Produktionshistorie vorübergehend nicht verfügbar."));
-    await processCompletionPhotos(printers);
+    await processCompletionPhotos(printers, state.photoTargets ?? {});
     const nativePrinters = printers.filter(p => usesNativeDetection(p.model));
     await Promise.all(nativePrinters.map(p => checkNativePrinter(p, state, now)));
     const queue = cameraDue ? active.filter(p => !usesNativeDetection(p.model)) : [];

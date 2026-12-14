@@ -14,7 +14,7 @@ import sharp from 'sharp';
 
 function compile(file, mocks = {}, globals = {}, extraSource = '') {
   const exports = {};
-  if (file.endsWith('/print-monitor.ts')) mocks['./local-state'] ??= { recordVisionUsage: async () => {} };
+  if (file.endsWith('/print-monitor.ts')) mocks['./local-state'] ??= { recordVisionUsage: async () => {}, saveCompletionPhoto: async () => {} };
   if (file.endsWith('/print-monitor.ts')) mocks['./telegram-status'] ??= { syncTelegramCards: async () => {} };
   if (file.endsWith('/print-monitor.ts')) mocks['./production-observer'] ??= { recordFinishedPrint: async () => {}, syncProductionHistory: async () => {} };
   const source = ts.transpileModule(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8') + extraSource, {
@@ -853,8 +853,9 @@ test('all printers send a single completion photo for each successful job includ
   const models = ['A1 mini', 'P1S', 'P2S', 'H2D'];
   const idle = { status: 'idle' };
   let reports = models.map(() => ({ ...idle, finishedJobId: '10' }));
-  const sent = [], captures = [];
+  const sent = [], captures = [], archived = [];
   const monitor = compile('src/lib/printer-automation/print-monitor.ts', {
+    './local-state': { saveCompletionPhoto: async (id, target, frame) => archived.push([id, target.key, frame.jpeg.toString()]) },
     './native-detection': native, 'node:fs/promises': { default: fs }, 'node:path': { default: path }, 'node:crypto': { randomUUID },
     'node:timers/promises': {}, '@/lib/openai': {}, './vision': {}, './decision': decisions,
     '@/lib/bambu-cloud': {
@@ -887,6 +888,9 @@ test('all printers send a single completion photo for each successful job includ
   reports[1] = { status: 'printing', jobId: '876', jobName: 'Fehlversuch' }; await tick();
   reports[1] = { status: 'error', rawStatus: 'FAILED', jobId: '876' }; await tick();
   assert.equal(sent.length, 5); assert.equal(captures.length, 5);
+  assert.equal(archived.length, 5);
+  assert.equal(new Set(archived.map(([id,key]) => key)).size, 5);
+  assert.ok(archived.every(([id,key,photo]) => id === photo && (id === 'A1 mini' ? key.startsWith('local') : key === 'task:' + (100 + models.indexOf(id)))));
   assert.ok(!(await fs.readdir(dir)).includes('completion-watch-876.json'));
 });
 

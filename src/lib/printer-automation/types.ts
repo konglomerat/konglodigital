@@ -56,6 +56,7 @@ export type Automation = {
   template_id: string | null;
   mode: "off" | "observe" | "armed";
   phase: "watching" | "awaiting_start" | "printing" | "blocked";
+  endless?: boolean;
   series_paused?: boolean;
   camera_settle_until?: string | null;
   camera_position?: string | null;

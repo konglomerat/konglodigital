@@ -156,7 +156,7 @@ function PrinterCard({ printer, automation, overview, refresh, now, snapshot, ca
             <strong>{savedTemplate.name}</strong>
           </div>}
           {automation?.mode === "armed" && <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm font-semibold">{automation.remaining_runs === 1 ? "1 Start offen" : `${automation.remaining_runs} Starts offen`}</p>
+            <p className="text-sm font-semibold">{automation.endless ? "Endlos" : automation.remaining_runs === 1 ? "1 Start offen" : `${automation.remaining_runs} Starts offen`}</p>
             {automation.remaining_runs > 0 && automation.phase !== "blocked" && <Button size="small" disabled={busy}
               onClick={() => setSeriesPaused(!automation.series_paused)}>{automation.series_paused ? "Serie fortsetzen" : "Serie pausieren"}</Button>}
           </div>}
@@ -215,7 +215,7 @@ function PrinterCard({ printer, automation, overview, refresh, now, snapshot, ca
         </div>
         <p className="mt-2 text-sm text-muted-foreground">Vorschau: {preview.message}</p>
         {(!automation || automation.mode === "off") && <div className="mt-3"><Button onClick={() => configure("off", true)} disabled={busy}>Materialvorgabe speichern</Button></div>}
-        {automation?.mode === "armed" && <p className="mt-2 text-sm text-muted-foreground">Noch freigegeben: {automation.remaining_runs} Drucke. Nach jedem Druck muss das Bett erneut freigeräumt werden.</p>}
+        {automation?.mode === "armed" && <p className="mt-2 text-sm text-muted-foreground">{automation.endless ? "Endlos freigegeben." : `Noch freigegeben: ${automation.remaining_runs} Drucke.`} Nach jedem Druck muss das Bett erneut freigeräumt werden.</p>}
         {needsReview && <label className="mt-4 flex items-start gap-2 text-sm">
           <input type="checkbox" checked={acknowledge} onChange={e => setAcknowledge(e.target.checked)} className="mt-1" />
           Ich habe den letzten Start am Drucker geprüft. Es läuft kein Auftrag mehr; die Automatik darf neu eingerichtet werden.
@@ -326,7 +326,7 @@ export default function AutomationClient() {
       </details>
     <details className="rounded-lg bg-muted p-4 text-sm leading-relaxed">
       <summary className="cursor-pointer font-semibold">So funktioniert die Dauerschleife</summary>
-      <p className="mt-2">Eine Serie umfasst 1–100 Drucke. Nach jedem Druck wird das Bett freigeräumt; der nächste Druck startet nach 15 Minuten beobachtetem Leerlauf und zwei aktuellen Kameraaufnahmen mit freiem Bett.</p>
+      <p className="mt-2">Hier lassen sich 1–100 Drucke freigeben. Das Tablet unterstützt auch Endlosserien. Nach jedem Druck wird das Bett freigeräumt; der nächste Druck startet nach 15 Minuten beobachtetem Leerlauf und zwei aktuellen Kameraaufnahmen mit freiem Bett.</p>
       <p className="mt-2">
       Im Testbetrieb werden die Bedingungen geprüft, ohne einen Druck zu starten. Für den Echtbetrieb müssen Material, Druckplatte und Druckvorlage zum ausgewählten Drucker passen. Die Bildprüfung kann sich irren; prüfe ihre Ergebnisse vor der ersten Aktivierung.
       Beim Bildcheck wird das Foto an OpenAI gesendet. „Kamerabild abrufen“ und „Alle Kamerabilder abrufen“ speichern die Fotos ohne Bildcheck.
