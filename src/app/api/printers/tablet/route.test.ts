@@ -9,6 +9,7 @@ const mock = vi.hoisted(() => ({
   getUserById: vi.fn().mockResolvedValue({ data: { user: { id: "owner" } } }),
   printer: {
     id: "p",
+    model: "P1S",
     status: "idle",
     liveStateConfirmed: true,
     statusSource: "live",
@@ -35,7 +36,12 @@ vi.mock("@/lib/printer-automation/bridge", () => ({
   getBridgeHealth: async () => ({ printers: [{ id: "p", camera: true, canStart: true }] }),
   controlPrint: mock.control,
 }));
-vi.mock("@/lib/printer-automation/template-choice", () => ({ resolveTemplate: async () => "stored" }));
+vi.mock("@/lib/printer-automation/template-choice", () => ({
+  resolveTemplate: async () => "stored",
+  storedTemplate: async () => ({ model: "P1S" }),
+  storedPreview: async () => new Uint8Array([137,80,78,71]),
+  preparedChoices: async () => [],
+}));
 
 const token = "t".repeat(36);
 async function send(body: object, secret = token) {
@@ -103,4 +109,34 @@ it("only allows receipts on paired relay deployments and requires a boolean conf
   expect((await send({ action: "receipts", results })).status).toBe(400);
   vi.stubEnv("PRINTER_INVENTORY_TOKEN", "server");
   expect((await send({ action: "outbox" })).status).toBe(403);
+});
+
+it("pauses and resumes only the current job without ending the series", async () => {
+  vi.stubEnv("PRINTER_AUTOMATION_LIVE_ENABLED", "true");
+  mock.printer.status = "printing";
+  mock.printer.statusObservedAt = new Date().toISOString();
+  const pause = { action: "pause", jobKey: "task:4" };
+  const resume = { action: "resume", jobKey: "task:4" };
+  expect((await send({ ...pause, revision: 3 })).status).toBe(409);
+  expect((await send({ ...pause, jobKey: "task:3" })).status).toBe(409);
+  expect((await send(resume)).status).toBe(409);
+  expect((await send(pause)).status).toBe(200);
+  mock.printer.status = "paused";
+  expect((await send(pause)).status).toBe(409);
+  expect((await send(resume)).status).toBe(200);
+  expect(mock.control.mock.calls).toEqual([["p","task:4","pause"],["p","task:4","resume"]]);
+  expect(mock.rpc).not.toHaveBeenCalled();
+});
+
+it("returns only compatible template previews to paired tablets", async () => {
+  const request = { action: "thumbnail", template: "88888888-8888-8888-8888-888888888888" };
+  expect((await send(request, "wrong")).status).toBe(401);
+  expect((await send({ ...request, template: "local:../outside" })).status).toBe(400);
+  expect((await send({ ...request, template: "local:missing" })).status).toBe(404);
+  const image = await send(request);
+  expect(image.headers.get("content-type")).toBe("image/png");
+  expect(new Uint8Array(await image.arrayBuffer())).toEqual(new Uint8Array([137,80,78,71]));
+  mock.printer.model = "A1";
+  expect((await send(request)).status).toBe(409);
+  mock.printer.model = "P1S";
 });

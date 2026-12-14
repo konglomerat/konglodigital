@@ -21,7 +21,8 @@ import { layoutFields, productionLayout } from "@/lib/printer-automation/product
 import { recordFinishedPrint } from "@/lib/printer-automation/production-observer";
 import { partTitle } from "@/lib/printer-automation/production-parts";
 import { loadAutomationData } from "@/lib/printer-automation/store";
-import { preparedChoices, resolveTemplate } from "@/lib/printer-automation/template-choice";
+import { preparedDirectory } from "@/lib/printer-automation/prepared-templates";
+import { preparedChoices, resolveTemplate, storedPreview, storedTemplate } from "@/lib/printer-automation/template-choice";
 import { readLimitedBody } from "@/lib/printer-automation/templates";
 
 export const runtime = "nodejs";
@@ -147,6 +148,26 @@ async function action(req: NextRequest, user: string, relay: boolean) {
   if (!printer) throw new AutomationError("Drucker unbekannt.", 404);
   const id = printer.id;
   const db = createSupabaseAdminClient();
+  if (body.action === "thumbnail") {
+    const key = body.template;
+    if (typeof key !== "string") throw new AutomationError("Ungültige Vorlage.");
+    const compatible = (model: string) => normalizePrinterModel(model) === normalizePrinterModel(printer.model);
+    let png: Uint8Array;
+    if (/^local:[a-z0-9_-]{1,200}$/i.test(key)) {
+      const row = (await preparedChoices()).find(t => t.id === key && t.loopSupported && compatible(t.model));
+      if (!row) throw new AutomationError("Vorlage nicht gefunden.", 404);
+      png = await readFile(join(preparedDirectory(), key.slice(6), "vorschau.png"));
+    } else {
+      if (!uuid.test(key)) throw new AutomationError("Ungültige Vorlage.");
+      const row = await storedTemplate(key);
+      if (!compatible(row.model)) throw new AutomationError("Vorlage passt nicht zum Drucker.", 409);
+      png = await storedPreview(row);
+    }
+    if (!png.length || png.length > 4 * 1024 * 1024) throw new AutomationError("Ungültige Bildgröße.");
+    return new NextResponse(new Uint8Array(png), {
+      headers: { ...headers, "Content-Type": "image/png", "X-Content-Type-Options": "nosniff" },
+    });
+  }
   if (body.action === "camera") {
     const frame =
       frames.get(id) ?? capturePrinterImage(id, "manual-snapshot").finally(() => frames.delete(id));
@@ -237,7 +258,7 @@ async function action(req: NextRequest, user: string, relay: boolean) {
   const p = (await fetchPrintersFromCloud()).find((row) => row.id === id);
   if (!p || !isFreshPrinterState(p, Date.now()))
     throw new AutomationError("Kein aktueller Druckerstatus.", 409);
-  if (body.action === "stop") {
+  if (body.action === "stop" || body.action === "pause" || body.action === "resume") {
     if (!p.controlJobKey || p.controlJobKey !== body.jobKey || !["printing", "paused"].includes(p.status))
       throw conflict();
     const current = await db
@@ -246,6 +267,11 @@ async function action(req: NextRequest, user: string, relay: boolean) {
       .eq("printer_id", id)
       .maybeSingle();
     if (current.error || (current.data?.revision ?? 0) !== body.revision) throw conflict();
+    if (body.action !== "stop") {
+      if (p.status !== (body.action === "pause" ? "printing" : "paused")) throw conflict();
+      await controlPrint(id, p.controlJobKey, body.action);
+      return json({ ok: true });
+    }
     if (current.data?.mode === "armed") await series(0);
     await controlPrint(id, p.controlJobKey, "stop");
     const run = current.data?.last_run_id;
