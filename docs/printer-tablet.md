@@ -1,6 +1,6 @@
 # Stock-Tablet für 3D-Druck
 
-Die Ansicht **Stock → 3D-Druck** im E-Paper Shipping Tool nutzt `POST /api/printers/tablet`. Der bestehende Worker steuert die Drucker und prüft vor jedem Start den Leerlauf, Material, Düse und Druckbett. Das Tablet braucht keine Bambu- oder Supabase-Zugangsdaten. Die Kameraansicht nutzt die vorhandene Snapshot-Funktion ohne Bildanalyse. Nur für den ausgewählten Drucker wird nach jeder Antwort zehn Sekunden bis zur nächsten Aufnahme gewartet.
+Die Ansicht **3D-Druck** auf dem Arbeitsplatz und unter **Bestand** im E-Paper Shipping Tool nutzt `POST /api/printers/tablet`. Der bestehende Worker steuert die Drucker und prüft vor jedem Start den Leerlauf, Material, Düse und Druckbett. Das Tablet braucht keine Bambu- oder Supabase-Zugangsdaten. Die Kameraansicht nutzt die vorhandene Snapshot-Funktion ohne Bildanalyse. Nur für den ausgewählten Drucker wird nach jeder Antwort zehn Sekunden bis zur nächsten Aufnahme gewartet.
 
 ## Inbetriebnahme
 
@@ -18,7 +18,11 @@ Die Anforderung `photo` verwendet die Produktions-ID. Der Server ermittelt darau
 
 ## Bedienung und Buchungsprüfung
 
-Ein Start gibt dem Worker eine Serie von einer bis 100 Platten oder eine Endlosserie frei. Jede Platte erfordert die regulären Prüfungen. **Serie beenden** lässt die aktuelle Platte fertig drucken. **Druck abbrechen** beendet zuerst weitere Starts und fordert den Abbruch für den aktuell bestätigten Auftrag an. Bei unklarer Rückmeldung den Zustand am Drucker prüfen.
+Die Vorlagenliste lädt für sichtbare Einträge mit `thumbnail` jeweils die PNG-Vorschau der zum Druckermodell passenden Platte. Lokale Vorlagen verwenden `vorschau.png`, gespeicherte Vorlagen das eingebettete Bild aus der Druckdatei. Die Tablet-Route muss vor der neuen Oberfläche aktualisiert werden.
+
+**Pause** und **Fortsetzen** senden nach Bestätigung `pause` und `resume` mit Drucker, Revision und aktueller Auftragskennung. Die Serie bleibt erhalten. Der Server prüft den aktuellen Druckzustand und verwirft veraltete Befehle.
+
+Ein Start gibt dem Worker eine Serie von einer bis 100 Platten oder eine Endlosserie frei. Jede Platte erfordert die regulären Prüfungen. **Serie beenden** lässt die aktuelle Platte fertig drucken. **Stopp** beendet zuerst weitere Starts und fordert den Abbruch für den aktuell bestätigten Auftrag an. Bei unklarer Rückmeldung den Zustand am Drucker prüfen.
 
 Die erste Bestätigung am Tablet verknüpft den exakten Bauteilnamen aus der Druckplatte mit einer Inventory-Artikel-ID. Diese Zuordnung gilt druckerübergreifend für künftige Bewertungen, auch im Web und am vorhandenen Druckterminal. Eindeutige Namen für verschiedene Varianten verwenden. Unverknüpfte Artikel anderer Werkstattprojekte bleiben in KongloDigital. Frühere Bestände werden nicht importiert. Bei einer falschen Zuordnung zuerst die betroffenen Bewertungen und Lagerbewegungen prüfen. Die Tabelle `printer_inventory_parts` ist ausschließlich serverseitig zugänglich.
 
