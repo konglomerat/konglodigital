@@ -76,7 +76,7 @@ const ADMIN_CHILDREN: RessortChild[] = [
   },
   {
     href: "/admin/contacts",
-    label: "Mitglieder",
+    label: "Kontakte",
     canOpen: (access) => can(access, "contacts.manage"),
   },
   {

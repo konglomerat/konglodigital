@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
-import { listAllActiveCampaiContacts } from "@/lib/campai-contact-directory";
+import {
+  isCampaiContactStatus,
+  isCampaiContactType,
+  streamCampaiContacts,
+  type CampaiDirectoryContact,
+} from "@/lib/campai-contact-directory";
 import { can } from "@/lib/access/access";
 import { loadUserAccess } from "@/lib/access/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -54,79 +59,126 @@ const buildAuthSummariesByEmail = async (): Promise<Map<string, AuthSummary>> =>
   return summaries;
 };
 
-export const GET = async (request: NextRequest) => {
-  try {
-    const { supabase } = createSupabaseRouteClient(request);
-    const { data } = await supabase.auth.getUser();
-
-    if (!data.user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+const toRow = (
+  contact: CampaiDirectoryContact,
+  authSummariesByEmail: Map<string, AuthSummary>,
+  showEndedTypes: boolean,
+) => {
+  // Ein Konto kann an der Haupt- oder einer Alternativadresse hängen —
+  // ein aktives Konto zählt vor einer offenen Einladung.
+  const addresses = [contact.email, ...contact.alternativeEmails].filter(
+    (address, index, list): address is string =>
+      Boolean(address) && list.indexOf(address) === index,
+  );
+  let authSummary: AuthSummary | undefined;
+  let accountEmail: string | null = null;
+  for (const address of addresses) {
+    const summary = authSummariesByEmail.get(address);
+    if (!summary) continue;
+    if (
+      !authSummary ||
+      (summary.status === "active" && authSummary.status !== "active")
+    ) {
+      authSummary = summary;
+      accountEmail = address;
     }
-
-    if (!can(await loadUserAccess(supabase, data.user), "contacts.manage")) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
-
-    const [contacts, authSummariesByEmail] = await Promise.all([
-      listAllActiveCampaiContacts(),
-      buildAuthSummariesByEmail(),
-    ]);
-
-    const rows = contacts
-      .map((contact) => {
-        // Ein Konto kann an der Haupt- oder einer Alternativadresse hängen —
-        // ein aktives Konto zählt vor einer offenen Einladung.
-        const addresses = [contact.email, ...contact.alternativeEmails].filter(
-          (address, index, list): address is string =>
-            Boolean(address) && list.indexOf(address) === index,
-        );
-        let authSummary: AuthSummary | undefined;
-        let accountEmail: string | null = null;
-        for (const address of addresses) {
-          const summary = authSummariesByEmail.get(address);
-          if (!summary) continue;
-          if (!authSummary || (summary.status === "active" && authSummary.status !== "active")) {
-            authSummary = summary;
-            accountEmail = address;
-          }
-        }
-        return {
-          id: contact.id,
-          name: contact.name,
-          email: contact.email,
-          alternativeEmails: contact.alternativeEmails.filter(
-            (address) => address !== contact.email,
-          ),
-          accountEmail,
-          memberNumber: contact.memberNumber,
-          balance: contact.balance,
-          tags: contact.tags,
-          types: contact.types,
-          entryAt: contact.entryAt,
-          inviteStatus: (authSummary?.status ?? "pending") as ContactInviteStatus,
-          invitedAt: authSummary?.invitedAt ?? null,
-          userId: authSummary?.userId ?? null,
-        };
-      })
-      .sort((left, right) => {
-        const leftTime = left.entryAt ? Date.parse(left.entryAt) : NaN;
-        const rightTime = right.entryAt ? Date.parse(right.entryAt) : NaN;
-        const leftValid = Number.isFinite(leftTime);
-        const rightValid = Number.isFinite(rightTime);
-        if (leftValid && rightValid) {
-          return rightTime - leftTime;
-        }
-        if (leftValid) return -1;
-        if (rightValid) return 1;
-        return left.name.localeCompare(right.name, "de-DE");
-      });
-
-    return NextResponse.json({ contacts: rows });
-  } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Campai-Kontakte konnten nicht geladen werden.";
-    return NextResponse.json({ error: message }, { status: 500 });
   }
+  return {
+    id: contact.id,
+    name: contact.name,
+    email: contact.email,
+    alternativeEmails: contact.alternativeEmails.filter(
+      (address) => address !== contact.email,
+    ),
+    accountEmail,
+    memberNumber: contact.memberNumber,
+    contactNumbers: contact.contactNumbers,
+    balance: contact.balance,
+    tags: contact.tags,
+    // Aktive Liste: nur laufende Rollen; inaktive Liste: alle, sonst bliebe
+    // die Spalte leer.
+    types: showEndedTypes ? contact.types : contact.activeTypes,
+    entryAt: contact.entryAt,
+    inviteStatus: (authSummary?.status ?? "pending") as ContactInviteStatus,
+    invitedAt: authSummary?.invitedAt ?? null,
+    userId: authSummary?.userId ?? null,
+  };
+};
+
+/**
+ * Die Kontaktliste der Verwaltung, nach Typ (`?type=member`, ohne alle) und
+ * Status (`?status=inactive`, Standard `active`) gefiltert. Die Antwort ist NDJSON: eine Zeile `{ contacts }` je
+ * Campai-Seite, sobald sie da ist, zum Schluss `{ done: true }` — oder
+ * `{ error }`, wenn unterwegs etwas schiefgeht. So füllt sich die Tabelle,
+ * während Campai noch blättert.
+ */
+export const GET = async (request: NextRequest) => {
+  const { supabase } = createSupabaseRouteClient(request);
+  const { data } = await supabase.auth.getUser();
+
+  if (!data.user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  if (!can(await loadUserAccess(supabase, data.user), "contacts.manage")) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  const typeParam = request.nextUrl.searchParams.get("type");
+  if (typeParam && !isCampaiContactType(typeParam)) {
+    return NextResponse.json(
+      { error: `Unbekannter Kontakttyp „${typeParam}“.` },
+      { status: 400 },
+    );
+  }
+  const types = typeParam && isCampaiContactType(typeParam) ? [typeParam] : undefined;
+
+  const statusParam = request.nextUrl.searchParams.get("status") ?? "active";
+  if (!isCampaiContactStatus(statusParam)) {
+    return NextResponse.json(
+      { error: `Unbekannter Status „${statusParam}“.` },
+      { status: 400 },
+    );
+  }
+
+  // Läuft parallel zur ersten Campai-Seite an.
+  const authSummariesPromise = buildAuthSummariesByEmail();
+  authSummariesPromise.catch(() => undefined);
+
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (payload: unknown) =>
+        controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
+      try {
+        for await (const page of streamCampaiContacts(types, statusParam)) {
+          if (request.signal.aborted) break;
+          const authSummariesByEmail = await authSummariesPromise;
+          send({
+            contacts: page.map((contact) =>
+              toRow(contact, authSummariesByEmail, statusParam === "inactive"),
+            ),
+          });
+        }
+        send({ done: true });
+      } catch (error) {
+        send({
+          error:
+            error instanceof Error
+              ? error.message
+              : "Campai-Kontakte konnten nicht geladen werden.",
+        });
+      } finally {
+        controller.close();
+      }
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "application/x-ndjson; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Accel-Buffering": "no",
+    },
+  });
 };
