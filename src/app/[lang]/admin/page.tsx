@@ -18,8 +18,8 @@ const LINKS = [
   },
   {
     href: "/admin/contacts",
-    label: "Mitglieder",
-    description: "Campai-Kontakte einsehen und verknüpfen.",
+    label: "Kontakte",
+    description: "Übersicht aller Campai-Kontakte zum Einladen etc.",
   },
   {
     href: "/admin/log",

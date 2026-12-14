@@ -1,5 +1,23 @@
 // Verwaltungsa Liste der Campai-Kontakte
 
+/** Die Kontakttypen, nach denen `crm/contacts/list` filtern kann. */
+export const CAMPAI_CONTACT_TYPES = [
+  "member",
+  "contributor",
+  "employee",
+  "customer",
+  "sponsor",
+  "supplier",
+  "address",
+] as const;
+
+export type CampaiContactType = (typeof CAMPAI_CONTACT_TYPES)[number];
+
+export const isCampaiContactType = (value: unknown): value is CampaiContactType =>
+  typeof value === "string" &&
+  (CAMPAI_CONTACT_TYPES as readonly string[]).includes(value);
+
+
 export type CampaiDirectoryContact = {
   /** Die CRM-ID des Kontakts — das, was in `member_profiles` steht. */
   id: string;
@@ -8,12 +26,16 @@ export type CampaiDirectoryContact = {
   /** Weitere Adressen aus „Alternative Kommunikation", kleingeschrieben. */
   alternativeEmails: string[];
   memberNumber: string | null;
+  /** Die Nummern je Rolle (Mitglied „0201“, Ehrenamt „TR-00000006“ …), nur belegte. */
+  contactNumbers: Partial<Record<CampaiContactType, string>>;
   debtorAccount: number | null;
   /** Kontostand in Euro, negativ = schuldet dem Verein. */
   balance: number | null;
   segments: string[];
   tags: string[];
   types: string[];
+  /** Die Rollen aus `types`, die nicht beendet sind — siehe `endedRoles`. */
+  activeTypes: CampaiContactType[];
   entryAt: string | null;
   exitAt: string | null;
   terminatedAt: string | null;
@@ -94,6 +116,54 @@ const normalizeAlternativeEmails = (value: unknown): string[] => {
     .filter((entry): entry is string => Boolean(entry));
 };
 
+const isPast = (value: unknown) => {
+  const date = toStringValue(value);
+  if (!date) return false;
+  const time = new Date(date).getTime();
+  return Number.isFinite(time) && time <= Date.now();
+};
+
+/**
+ * Jede Rolle hat in Campai ihr eigenes Ende: wer als Mitglied ausgetreten ist,
+ * kann weiter Ehrenamt machen. Ohne eigenes Ende (Kunde, Förderer …) gilt eine
+ * Rolle als laufend.
+ */
+const endedRoles = (record: Record<string, unknown>) => {
+  const ended = new Set<CampaiContactType>();
+  const member = toRecord(record.member);
+  if (member && (isPast(member.exitAt) || isPast(member.terminatedAt))) {
+    ended.add("member");
+  }
+  const contributor = toRecord(record.contributor);
+  if (
+    contributor &&
+    (contributor.status === "inactive" || isPast(contributor.contributionEndAt))
+  ) {
+    ended.add("contributor");
+  }
+  const employee = toRecord(record.employee);
+  if (
+    employee &&
+    (employee.status === "inactive" ||
+      isPast(employee.employmentEndAt) ||
+      isPast(employee.terminatedAt) ||
+      isPast(employee.lastWorkingDayAt))
+  ) {
+    ended.add("employee");
+  }
+  return ended;
+};
+
+const normalizeContactNumbers = (value: unknown) => {
+  const record = toRecord(value);
+  const numbers: Partial<Record<CampaiContactType, string>> = {};
+  for (const type of CAMPAI_CONTACT_TYPES) {
+    const number = toStringValue(record?.[type]);
+    if (number) numbers[type] = number;
+  }
+  return numbers;
+};
+
 const normalizeCampaiContact = (
   record: Record<string, unknown>,
 ): CampaiDirectoryContact | null => {
@@ -109,6 +179,9 @@ const normalizeCampaiContact = (
   const communication = toRecord(record.communication);
   const contactNumbers = toRecord(record.contactNumbers);
 
+  const types = toStringArray(record.types);
+  const ended = endedRoles(record);
+
   return {
     id,
     name,
@@ -117,31 +190,34 @@ const normalizeCampaiContact = (
       record.alternativeCommunications,
     ),
     memberNumber: toStringValue(contactNumbers?.member),
+    contactNumbers: normalizeContactNumbers(contactNumbers),
     debtorAccount: toInteger(debtor?.account),
     balance: normalizeBalance(debtor),
     segments: toStringArray(record.segments),
     tags: toStringArray(record.tags),
-    types: toStringArray(record.types),
+    types,
+    activeTypes: types.filter(
+      (type): type is CampaiContactType =>
+        isCampaiContactType(type) && !ended.has(type),
+    ),
     entryAt: toStringValue(member?.entryAt),
     exitAt: toStringValue(member?.exitAt),
     terminatedAt: toStringValue(member?.terminatedAt),
   };
 };
 
-const isActiveCampaiContact = (contact: CampaiDirectoryContact) => {
-  const now = Date.now();
-  for (const date of [contact.terminatedAt, contact.exitAt]) {
-    if (!date) continue;
-    const time = new Date(date).getTime();
-    if (Number.isFinite(time) && time <= now) {
-      return false;
-    }
-  }
-  return true;
-};
+/** Für die Liste: läuft die gefilterte Rolle — ohne Filter irgendeine? */
+const hasActiveRole = (
+  contact: CampaiDirectoryContact,
+  types?: readonly CampaiContactType[],
+) =>
+  types && types.length > 0
+    ? types.some((type) => contact.activeTypes.includes(type))
+    : contact.activeTypes.length > 0;
 
-const isMemberContact = (contact: CampaiDirectoryContact) =>
-  contact.types.some((type) => type.toLowerCase() === "member");
+/** Mitglied mit laufender Mitgliedschaft. */
+const isActiveMember = (contact: CampaiDirectoryContact) =>
+  contact.activeTypes.includes("member");
 
 /** Mehr nimmt `crm/contacts/list` pro Seite nicht an. */
 const CAMPAI_PAGE_SIZE = 100;
@@ -179,11 +255,15 @@ const campaiRequest = async (path: string, body?: unknown): Promise<unknown> => 
   return payload;
 };
 
-const fetchCampaiContactsPage = async (offset: number) => {
+const fetchCampaiContactsPage = async (
+  offset: number,
+  types?: readonly CampaiContactType[],
+) => {
   const payload = await campaiRequest("crm/contacts/list", {
     limit: CAMPAI_PAGE_SIZE,
     offset,
     returnCount: false,
+    ...(types && types.length > 0 ? { types } : {}),
   });
 
   const contacts = toRecord(payload)?.contacts;
@@ -215,39 +295,70 @@ const findCampaiContactById = async (contactId: string) => {
   return record ? normalizeCampaiContact(record) : null;
 };
 
-export const listAllActiveCampaiContacts = async () => {
-  const collected: CampaiDirectoryContact[] = [];
+export type CampaiContactStatus = "active" | "inactive";
+
+export const isCampaiContactStatus = (
+  value: unknown,
+): value is CampaiContactStatus => value === "active" || value === "inactive";
+
+/**
+ * Die Kontakte Seite für Seite, so wie Campai sie liefert — wer sie gleich
+ * weiterreicht, muss nicht auf die letzte Seite warten. `types` filtert schon
+ * in Campai. `active` heißt, dass eben diese Rolle läuft (ohne `types`:
+ * irgendeine), `inactive` das Gegenteil — eine beendete Mitgliedschaft, ein
+ * ruhendes Ehrenamt.
+ */
+export async function* streamCampaiContacts(
+  types?: readonly CampaiContactType[],
+  status: CampaiContactStatus = "active",
+): AsyncGenerator<CampaiDirectoryContact[]> {
   const seen = new Set<string>();
+  const wanted = status === "active";
 
   for (let offset = 0; offset < 10000; offset += CAMPAI_PAGE_SIZE) {
-    const contacts = await fetchCampaiContactsPage(offset);
+    const contacts = await fetchCampaiContactsPage(offset, types);
 
+    const page: CampaiDirectoryContact[] = [];
     for (const contact of contacts) {
       if (seen.has(contact.id)) continue;
       seen.add(contact.id);
-      if (isActiveCampaiContact(contact)) {
-        collected.push(contact);
+      if (hasActiveRole(contact, types) === wanted) {
+        page.push(contact);
       }
+    }
+    if (page.length > 0) {
+      yield page;
     }
 
     if (contacts.length < CAMPAI_PAGE_SIZE) {
       break;
     }
   }
+}
 
+export const listAllActiveCampaiContacts = async (
+  types?: readonly CampaiContactType[],
+) => {
+  const collected: CampaiDirectoryContact[] = [];
+  for await (const page of streamCampaiContacts(types, "active")) {
+    collected.push(...page);
+  }
   return collected;
 };
 
-/** Der Kontakt zu einer ID, aber nur solange die Mitgliedschaft läuft. */
+/**
+ * Der Kontakt zu einer ID, solange irgendeine seiner Rollen läuft — auch ein
+ * ehemaliges Mitglied, das weiter Ehrenamt macht.
+ */
 export const getCampaiActiveContactById = async (contactId: string) => {
   const contact = await findCampaiContactById(contactId);
-  return contact && isActiveCampaiContact(contact) ? contact : null;
+  return contact && hasActiveRole(contact) ? contact : null;
 };
 
-/** Wie oben, zusätzlich auf Mitglieder beschränkt. */
+/** Der Kontakt zu einer ID, aber nur solange die Mitgliedschaft läuft. */
 export const getCampaiActiveMemberContactById = async (contactId: string) => {
-  const contact = await getCampaiActiveContactById(contactId);
-  return contact && isMemberContact(contact) ? contact : null;
+  const contact = await findCampaiContactById(contactId);
+  return contact && isActiveMember(contact) ? contact : null;
 };
 
 /** Bestehende Mitglieder können ihr digitales Konto per E-Mail aktivieren. */
@@ -259,9 +370,7 @@ export const getCampaiActiveMemberContactByEmail = async (email: string) => {
     const contacts = await fetchCampaiContactsPage(offset);
     const contact = contacts.find(
       (entry) =>
-        entry.email === normalizedEmail &&
-        isMemberContact(entry) &&
-        isActiveCampaiContact(entry),
+        entry.email === normalizedEmail && isActiveMember(entry),
     );
     if (contact) return contact;
     if (contacts.length < CAMPAI_PAGE_SIZE) break;

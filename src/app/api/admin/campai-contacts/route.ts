@@ -28,7 +28,8 @@ export const GET = async (request: NextRequest) => {
 			return createForbiddenResponse();
 		}
 
-		const contacts = await listAllActiveCampaiContacts();
+		// Die Verknüpfung kennt nur Mitglieder mit laufender Mitgliedschaft.
+		const contacts = await listAllActiveCampaiContacts(["member"]);
 
 		const rows = contacts
 			.map((contact) => ({
