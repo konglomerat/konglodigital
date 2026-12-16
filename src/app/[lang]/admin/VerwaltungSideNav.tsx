@@ -33,6 +33,8 @@ export type RessortNavItem = {
   label: string;
   /** Unlokalisierte Routen, bei denen dieses Ressort aktiv ist. */
   match: string[];
+  /** Zahl am Ressort selbst, z. B. mir zugewiesene Aufgaben. */
+  badge?: number;
   children?: RessortNavChild[];
 };
 
@@ -127,7 +129,14 @@ export default function VerwaltungSideNav({
                   active ? "font-bold" : ""
                 }`}
               >
-                {item.label}
+                <span className="flex items-center justify-between gap-2">
+                  {item.label}
+                  {item.badge ? (
+                    <span className="knglmrt-tag bg-primary px-[7px] py-[3px] font-normal text-white">
+                      {item.badge}
+                    </span>
+                  ) : null}
+                </span>
               </Link>
               {hasChildren ? (
                 <button

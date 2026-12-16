@@ -17,7 +17,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Name fehlt." }, { status: 400 });
   }
   try {
-    return NextResponse.json({ project: await createProject(board!, name) });
+    return NextResponse.json({ project: await createProject(auth.board, name) });
   } catch (error) {
     // 23505: Projekt mit dem Namen gibt es in diesem Board schon.
     if (error && typeof error === "object" && "code" in error && error.code === "23505") {

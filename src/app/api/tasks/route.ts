@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+import { isPersonalBoardKey } from "@/lib/tasks/boards";
 import { withOnboardingTasks } from "@/lib/tasks/onboarding";
+import { readAssignees } from "@/lib/tasks/people";
+import { ensurePersonalBoard, withAssignedTasks } from "@/lib/tasks/personal";
 import { createTask, getProject, listBoard } from "@/lib/tasks/store";
 
 import { authorizeBoard, errorResponse } from "./auth";
@@ -14,15 +17,19 @@ const readDueDate = (value: unknown) =>
 const readPriority = (value: unknown) => (value === 1 || value === 2 || value === 3 ? value : null);
 
 export async function GET(request: NextRequest) {
-  const board = request.nextUrl.searchParams.get("board");
-  const auth = await authorizeBoard(request, board);
+  const auth = await authorizeBoard(request, request.nextUrl.searchParams.get("board"));
   if ("response" in auth) return auth.response;
   try {
+    if (isPersonalBoardKey(auth.board)) {
+      await ensurePersonalBoard(auth.board);
+      const data = await listBoard(auth.board);
+      return NextResponse.json(await withAssignedTasks(auth.board, auth.userId, data));
+    }
     // Offene Onboarding-Schritte stehen unter „Mitgliederverwaltung“ mit dabei;
     // fallen die Anträge aus, bleibt die Liste ohne sie.
-    const data = await listBoard(board!);
+    const data = await listBoard(auth.board);
     return NextResponse.json(
-      await withOnboardingTasks(board!, data, auth.access).catch(() => data),
+      await withOnboardingTasks(auth.board, data, auth.access).catch(() => data),
     );
   } catch (error) {
     return errorResponse(error, "Aufgaben konnten nicht geladen werden.");
@@ -45,6 +52,8 @@ export async function POST(request: NextRequest) {
       title,
       dueDate: readDueDate(body?.dueDate),
       priority: readPriority(body?.priority),
+      notes: typeof body?.notes === "string" ? body.notes.trim() || null : null,
+      assignees: await readAssignees(body?.assignees),
       createdBy: auth.userId,
     });
     return NextResponse.json({ task });

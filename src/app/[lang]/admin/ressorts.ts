@@ -12,6 +12,7 @@ import type { Permission } from "@/lib/access/role-config";
 import { HOLZ_SCOPE_ID, VOLKSHAUS_SCOPE_ID } from "@/lib/access/scopes";
 
 export type RessortId =
+  | "aufgaben"
   | "buchhaltung"
   | "vorstand"
   | "admin"
@@ -127,7 +128,23 @@ const SHOP_CHILDREN: RessortChild[] = [
   },
 ];
 
+/**
+ * Darf die Person irgendein Ressort öffnen? Das ist „Verwaltungszugang“: wer
+ * ihn hat, bekommt den Aufgabenbereich mit persönlicher Liste und kann
+ * Aufgaben zugewiesen bekommen.
+ */
+export const hasVerwaltungAccess = (access: UserAccess | null | undefined): boolean =>
+  !!access &&
+  RESSORTS.some((ressort) => ressort.id !== "aufgaben" && ressort.canOpen(access));
+
 export const RESSORTS: Ressort[] = [
+  {
+    id: "aufgaben",
+    href: "/admin/aufgaben",
+    label: "Aufgaben",
+    match: ["/admin/aufgaben"],
+    canOpen: (access) => hasVerwaltungAccess(access),
+  },
   {
     id: "buchhaltung",
     href: "/receipts",
@@ -204,4 +221,6 @@ export const getVisibleRessorts = (access: UserAccess | null) =>
  *  null, wenn es keins gibt (dann fehlt die Verwaltung in der Topnav). */
 export const getVerwaltungEntryHref = (
   access: UserAccess | null,
-): string | null => getVisibleRessorts(access)[0]?.href ?? null;
+): string | null =>
+  // „Aufgaben“ steht oben im Menü, Einstieg bleibt aber das eigentliche Ressort.
+  getVisibleRessorts(access).find((ressort) => ressort.id !== "aufgaben")?.href ?? null;

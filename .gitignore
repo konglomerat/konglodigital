@@ -52,3 +52,6 @@ next-env.d.ts
 /test-results/
 /output/
 *.dump
+
+# Gmail-Add-on: lokale clasp-Verknüpfung
+/apps/gmail-addon/.clasp.json

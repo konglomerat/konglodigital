@@ -95,6 +95,7 @@ export default async function VerwaltungShell({
       href: localizePathname(ressort.href, locale),
       label: ressort.label,
       match: ressort.match,
+      ...(badges[ressort.href] ? { badge: badges[ressort.href] } : {}),
       children: ressortChildren.map((child) => ({
         href: localizePathname(child.href, locale),
         label: child.label,
