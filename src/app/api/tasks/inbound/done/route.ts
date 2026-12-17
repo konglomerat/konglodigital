@@ -12,7 +12,7 @@ export const runtime = "nodejs";
 export async function POST(request: NextRequest) {
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body) return inboundError("Ungültige Anfrage.", 400);
-  const auth = await authorizeInbound(request, body.actorEmail);
+  const auth = await authorizeInbound(request);
   if ("response" in auth) return auth.response;
   const taskId = typeof body.taskId === "string" ? body.taskId : "";
   if (!taskId) return inboundError("taskId fehlt.", 400);

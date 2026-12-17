@@ -16,7 +16,7 @@ import { listProjects } from "@/lib/tasks/store";
 export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
-  const auth = await authorizeInbound(request, request.nextUrl.searchParams.get("actorEmail"));
+  const auth = await authorizeInbound(request);
   if ("response" in auth) return auth.response;
   try {
     const boards = await Promise.all(

@@ -16,7 +16,7 @@ export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
-  const auth = await authorizeInbound(request, params.get("actorEmail"));
+  const auth = await authorizeInbound(request);
   if ("response" in auth) return auth.response;
   const messageId = normalizeMessageId(params.get("messageId"));
   if (!messageId) return inboundError("messageId fehlt.", 400);

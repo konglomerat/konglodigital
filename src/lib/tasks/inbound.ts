@@ -1,7 +1,9 @@
 // Schnittstelle für das Gmail-Add-on (apps/gmail-addon). Das Add-on schickt
-// ein gemeinsames Geheimnis (TASKS_INBOUND_SECRET) und die Mailadresse der
-// Person, die geklickt hat. Das Geheimnis allein reicht nicht: Rechte hat nur,
-// wer die Liste auch in der Weboberfläche sehen darf.
+// ein gemeinsames Geheimnis (TASKS_INBOUND_SECRET) und ein von Google
+// signiertes Identitäts-Token der Person, die geklickt hat (Header
+// X-Google-Id-Token). Die Mailadresse kommt nur aus dem Token — wer das
+// Geheimnis kennt, kann sich trotzdem nicht als jemand anderes ausgeben.
+// Rechte hat nur, wer die Liste auch in der Weboberfläche sehen darf.
 import "server-only";
 
 import { timingSafeEqual } from "node:crypto";
@@ -13,6 +15,7 @@ import type { UserAccess } from "@/lib/access/access";
 import { loadAccessOf } from "@/lib/access/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
+import { verifyGoogleIdToken } from "./google-identity";
 import { findPersonByEmail, listTaskPeople } from "./people";
 import type { TaskPerson } from "./types";
 
@@ -36,17 +39,37 @@ export type InboundActor = {
   people: TaskPerson[];
 };
 
-/** Geheimnis prüfen und die klickende Person über ihre Mailadresse finden. */
+export const IDENTITY_HEADER = "x-google-id-token";
+
+/** Geheimnis und Google-Token prüfen, dann die klickende Person finden. */
 export const authorizeInbound = async (
   request: NextRequest,
-  actorEmail: unknown,
 ): Promise<InboundActor | { response: NextResponse }> => {
   if (!validInboundSecret(request.headers.get("authorization"), process.env.TASKS_INBOUND_SECRET)) {
     return { response: inboundError("Unauthorized", 401) };
   }
-  if (typeof actorEmail !== "string" || !actorEmail.includes("@")) {
-    return { response: inboundError("actorEmail fehlt.", 400) };
+  const token = request.headers.get(IDENTITY_HEADER);
+  if (!token) {
+    return { response: inboundError("Identitäts-Token fehlt. Bitte das Add-on aktualisieren.", 401) };
   }
+  let result: Awaited<ReturnType<typeof verifyGoogleIdToken>>;
+  try {
+    result = await verifyGoogleIdToken(token, {
+      audience: process.env.TASKS_INBOUND_GOOGLE_CLIENT_ID,
+    });
+  } catch (error) {
+    // Googles Schlüssel nicht erreichbar o. Ä.: kein Fehler des Add-ons.
+    console.error("[tasks/inbound] Token-Prüfung fehlgeschlagen", error);
+    return { response: inboundError("Anmeldung bei Google konnte nicht geprüft werden.", 502) };
+  }
+  if (!result.ok) {
+    // Die Client-ID ist nicht geheim; einmal anzeigen, damit man sie eintragen kann.
+    const hint = result.audience
+      ? ` TASKS_INBOUND_GOOGLE_CLIENT_ID für dieses Add-on: ${result.audience}`
+      : "";
+    return { response: inboundError(`${result.reason}${hint}`, 401) };
+  }
+  const actorEmail = result.identity.email;
   const people = await listTaskPeople();
   const person = findPersonByEmail(people, actorEmail);
   if (!person) {

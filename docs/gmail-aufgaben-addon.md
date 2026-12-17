@@ -58,15 +58,20 @@ Weboberfläche (Session):
 - `PATCH /api/tasks/[id]` nimmt `done` und/oder `assignees`
 - `GET /api/tasks/people`: Personen zum Zuweisen
 
-Gmail-Add-on (`Authorization: Bearer TASKS_INBOUND_SECRET` plus `actorEmail`):
+Gmail-Add-on (`Authorization: Bearer TASKS_INBOUND_SECRET` plus Google-Identitäts-Token im Header `X-Google-Id-Token`):
 
 - `GET /api/tasks/inbound/options`: Listen, Projekte, Personen
 - `GET /api/tasks/inbound/status?messageId=`: Aufgaben zu einer Mail
 - `POST /api/tasks/inbound`: anlegen (bei derselben Mail im selben Projekt kommt `duplicate: true`)
 - `POST /api/tasks/inbound/done`: abhaken
 
-Das Geheimnis allein reicht nicht: `actorEmail` muss zu einem Konto mit
-Verwaltungszugang gehören, und es gelten dessen Rechte.
+Wer klickt, steht im Token, das Google signiert (`ScriptApp.getIdentityToken()`,
+Scope `openid`). Der Server prüft es in `src/lib/tasks/google-identity.ts`:
+Signatur gegen Googles Schlüssel, Aussteller, Ablauf, Empfänger
+(`TASKS_INBOUND_GOOGLE_CLIENT_ID`, die Client-ID des Apps-Script-Projekts) und
+bestätigte Mailadresse. So kann auch jemand, der das Secret aus dem geteilten
+Projekt kennt, keine fremde Adresse angeben. Die Adresse muss zu einem Konto
+mit Verwaltungszugang gehören, und es gelten dessen Rechte.
 
 ## Oberfläche
 
@@ -87,12 +92,14 @@ weitergeleiteten Vorstandsmails noch einmal zu testen.
 Code in `apps/gmail-addon/`, Einrichtung in dessen `README.md`.
 
 Berechtigungen: die geöffnete Mail lesen, solange das Add-on benutzt wird,
-Verbindung zu einem externen Dienst und die eigene Mailadresse.
+Verbindung zu einem externen Dienst, die eigene Mailadresse und `openid` für
+das Identitäts-Token.
 
 ## Inbetriebnahme
 
 1. Migration einspielen
-2. `TASKS_INBOUND_SECRET` auf dem Server setzen
+2. `TASKS_INBOUND_SECRET` auf dem Server setzen, nach dem ersten Öffnen des
+   Add-ons auch `TASKS_INBOUND_GOOGLE_CLIENT_ID` (die Seitenleiste nennt den Wert)
 3. Add-on nach `apps/gmail-addon/README.md` einrichten und verteilen
 4. Testen: Mail erfassen, doppelt klicken, zuweisen, abhaken, Link zur Mail
    aus einem anderen Postfach öffnen

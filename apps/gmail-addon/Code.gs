@@ -11,6 +11,9 @@
  * Script Properties (Projekteinstellungen → Script-Properties):
  *   KONGLO_BASE_URL  z. B. https://digital.konglomerat.org (ohne / am Ende)
  *   KONGLO_SECRET    derselbe Wert wie TASKS_INBOUND_SECRET auf dem Server
+ *
+ * Wer klickt, weist sich mit Googles Identitäts-Token aus (ScriptApp.
+ * getIdentityToken); der Server prüft es gegen TASKS_INBOUND_GOOGLE_CLIENT_ID.
  */
 
 const PRIORITIES = ['Hoch', 'Mittel', 'Niedrig'];
@@ -220,26 +223,31 @@ function config_() {
   };
 }
 
-/** Aufruf der Schnittstelle; actorEmail kommt immer automatisch mit. */
+/**
+ * Aufruf der Schnittstelle. Wer klickt, belegt ein von Google signiertes
+ * Identitäts-Token (Scope openid + userinfo.email); der Server liest die
+ * Mailadresse daraus, nicht aus einem frei wählbaren Feld.
+ */
 function api_(method, path, query, payload) {
   const cfg = config_();
   if (!cfg.baseUrl || !cfg.secret) {
     throw new Error('Add-on ist nicht eingerichtet: KONGLO_BASE_URL und KONGLO_SECRET fehlen in den Script Properties.');
   }
-  const actorEmail = Session.getActiveUser().getEmail();
-  if (!actorEmail) throw new Error('Deine Mailadresse ist nicht lesbar.');
-  const params = Object.assign({ actorEmail: actorEmail }, query || {});
-  const qs = method === 'get'
-    ? '?' + Object.keys(params).map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(params[k])).join('&')
+  const identityToken = ScriptApp.getIdentityToken();
+  if (!identityToken) throw new Error('Google hat kein Identitäts-Token geliefert. Add-on neu autorisieren.');
+  const params = query || {};
+  const keys = Object.keys(params);
+  const qs = method === 'get' && keys.length
+    ? '?' + keys.map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(params[k])).join('&')
     : '';
   const options = {
     method: method,
     muteHttpExceptions: true,
-    headers: { Authorization: 'Bearer ' + cfg.secret },
+    headers: { Authorization: 'Bearer ' + cfg.secret, 'X-Google-Id-Token': identityToken },
   };
   if (method !== 'get') {
     options.contentType = 'application/json';
-    options.payload = JSON.stringify(Object.assign({ actorEmail: actorEmail }, payload || {}));
+    options.payload = JSON.stringify(payload || {});
   }
   const response = UrlFetchApp.fetch(cfg.baseUrl + path + qs, options);
   let body = {};

@@ -13,13 +13,14 @@ Das Add-on fragt nur nach dem Nötigsten:
 
 - die **geöffnete** Mail lesen, solange das Add-on benutzt wird (nicht das ganze Postfach)
 - Verbindung zu einem externen Dienst (konglodigital)
-- die eigene Mailadresse (wer geklickt hat)
+- die eigene Mailadresse und ein Google-Identitäts-Token (wer geklickt hat, siehe unten)
 
 Es setzt keine Labels und ändert nichts im Postfach.
 
 ## Voraussetzungen
 
 - Auf dem Server ist `TASKS_INBOUND_SECRET` gesetzt (mindestens 32 Zeichen, siehe `.env.example`).
+- Auf dem Server ist `TASKS_INBOUND_GOOGLE_CLIENT_ID` gesetzt, siehe „Client-ID eintragen“.
 - Die Migration `supabase/migrations/20261216120000_tasks_email_assignees.sql` ist eingespielt.
 - Wer das Add-on nutzt, hat in konglodigital ein Konto **mit derselben Mailadresse
   wie in Gmail** und Zugang zur Verwaltung. Sonst meldet das Add-on, dass die
@@ -37,6 +38,12 @@ Es setzt keine Labels und ändert nichts im Postfach.
 4. **Projekteinstellungen → Script-Properties** anlegen:
    - `KONGLO_BASE_URL`: die Adresse von konglodigital, ohne `/` am Ende
    - `KONGLO_SECRET`: derselbe Wert wie `TASKS_INBOUND_SECRET` auf dem Server
+5. **Client-ID eintragen:** Add-on installieren (unten) und in Gmail einmal
+   öffnen. Solange `TASKS_INBOUND_GOOGLE_CLIENT_ID` auf dem Server fehlt, zeigt
+   die Seitenleiste einen Fehler mit dem Wert, z. B.
+   `…apps.googleusercontent.com`. Diesen Wert auf dem Server eintragen und neu
+   deployen. Er ist nicht geheim und bleibt gleich, solange es dasselbe
+   Apps-Script-Projekt ist.
 
 ## Installieren
 
@@ -58,7 +65,12 @@ neu laden.
 
 ## Schnittstelle
 
-Alle Aufrufe schicken `Authorization: Bearer <KONGLO_SECRET>` und `actorEmail`.
+Alle Aufrufe schicken `Authorization: Bearer <KONGLO_SECRET>` und im Header
+`X-Google-Id-Token` das Identitäts-Token aus `ScriptApp.getIdentityToken()`.
+Der Server prüft dessen Signatur bei Google, den Empfänger
+(`TASKS_INBOUND_GOOGLE_CLIENT_ID`) und den Ablauf und nimmt die Mailadresse
+daraus. Wer das Secret kennt, etwa weil er Zugriff auf das Apps-Script-Projekt
+hat, kann sich damit also nicht als jemand anderes ausgeben.
 
 | Methode | Pfad | Zweck |
 | --- | --- | --- |

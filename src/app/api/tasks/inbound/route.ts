@@ -42,7 +42,7 @@ const isUniqueViolation = (error: unknown) =>
 export async function POST(request: NextRequest) {
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body) return inboundError("Ungültige Anfrage.", 400);
-  const auth = await authorizeInbound(request, body.actorEmail);
+  const auth = await authorizeInbound(request);
   if ("response" in auth) return auth.response;
 
   const requestedBoard = typeof body.board === "string" ? body.board : "";
