@@ -3,6 +3,7 @@
 // Aufgabenleiste rechts in der Verwaltung: Projekte als Karten, darin die
 // offenen Aufgaben, Erledigte auf Wunsch. Für jedes Board gleich — welches,
 // sagt `board` (src/lib/tasks/boards.ts). Einklappen merkt sich der Browser.
+// Mit variant="page" dieselben Karten in voller Breite für /admin/aufgaben.
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
@@ -12,8 +13,9 @@ import Dialog from "@/components/knglmrt/Dialog";
 import Field from "@/components/knglmrt/Field";
 import { cn } from "@/components/knglmrt/FieldShell";
 import { compareOpenTasks, dueText, isOverdue, startOfDay } from "@/lib/tasks/format";
-import type { Task, TaskBoardData, TaskProject } from "@/lib/tasks/types";
+import type { Task, TaskBoardData, TaskPerson, TaskProject } from "@/lib/tasks/types";
 
+import AssigneePicker, { AssigneeBadges } from "./AssigneePicker";
 import TaskComposer, { PRIORITIES, type TaskDraft, useCloseOnOutsideClick } from "./TaskComposer";
 
 // Eingeklappt ist der Normalfall; wer die Leiste aufklappt, behält sie in
@@ -51,6 +53,19 @@ const request = async <T,>(url: string, init?: RequestInit): Promise<T> => {
   return body as T;
 };
 
+// Personen zum Zuweisen: einmal je Seitenaufruf geladen und von allen Listen
+// geteilt — die Abfrage geht über alle Konten und ist langsam.
+let peopleRequest: Promise<{ people: TaskPerson[]; me: string }> | null = null;
+const loadPeople = () => {
+  peopleRequest ??= request<{ people: TaskPerson[]; me: string }>("/api/tasks/people").catch(
+    (error: unknown) => {
+      peopleRequest = null;
+      throw error;
+    },
+  );
+  return peopleRequest;
+};
+
 function Chevron({ direction }: { direction: "left" | "right" }) {
   return (
     <span
@@ -64,17 +79,128 @@ function Chevron({ direction }: { direction: "left" | "right" }) {
   );
 }
 
+/** Suche nach der Mail in Gmail — findet sie in jedem Postfach mit einer Kopie. */
+const gmailUrl = (messageId: string) =>
+  `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(`rfc822msgid:${messageId}`)}`;
+
+const formatMailDate = (value: string | null) => {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? ""
+    : date.toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
+};
+
+function TaskDetails({
+  task,
+  people,
+  me,
+  canAssign,
+  onAssign,
+}: {
+  task: Task;
+  people: TaskPerson[];
+  me: string | null;
+  canAssign: boolean;
+  onAssign: (assignees: string[]) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const assignees = task.assignees ?? [];
+  const nameOf = (id: string) => people.find((person) => person.id === id)?.name ?? "Unbekannt";
+  const names = assignees.map(nameOf);
+  const created = formatMailDate(task.createdAt);
+  const label = "text-[10px] font-bold uppercase tracking-[.08em] text-[#6b727c]";
+  return (
+    <div className="mb-2.5 ml-8 flex flex-col gap-2.5 border-l-2 border-[#c1c3c9] pl-3 text-[13px] leading-[18px] text-[#2e3846]">
+      {task.origin ? (
+        <div>
+          <div className={label}>Aus</div>
+          <div>{task.origin}</div>
+        </div>
+      ) : null}
+      {task.source ? (
+        <div className="flex flex-col gap-0.5">
+          <div className={label}>Mail</div>
+          {task.source.from ? <div>Von {task.source.from}</div> : null}
+          {task.source.subject ? <div className="font-bold">{task.source.subject}</div> : null}
+          {task.source.date ? (
+            <div className="font-num text-[12px] text-[#6b727c]">
+              {formatMailDate(task.source.date)}
+            </div>
+          ) : null}
+          {task.source.snippet ? (
+            <p className="m-0 whitespace-pre-line text-[#6b727c]">{task.source.snippet}</p>
+          ) : null}
+          {task.source.messageId ? (
+            <a
+              href={gmailUrl(task.source.messageId)}
+              target="_blank"
+              rel="noreferrer"
+              className="text-[var(--knglmrt-pink-100)] underline"
+            >
+              In Gmail öffnen
+            </a>
+          ) : null}
+        </div>
+      ) : null}
+      {task.notes ? (
+        <div>
+          <div className={label}>Notiz</div>
+          <p className="m-0 whitespace-pre-line">{task.notes}</p>
+        </div>
+      ) : null}
+      <div>
+        <div className="flex items-center justify-between gap-2">
+          <span className={label}>Zuständig</span>
+          {canAssign && people.length ? (
+            <button
+              type="button"
+              onClick={() => setEditing((value) => !value)}
+              className="text-[12px] text-[var(--knglmrt-pink-100)] hover:underline"
+            >
+              {editing ? "Fertig" : "Ändern"}
+            </button>
+          ) : null}
+        </div>
+        {editing ? (
+          <div className="mt-1 border border-black bg-white">
+            <AssigneePicker people={people} me={me} value={assignees} onChange={onAssign} />
+          </div>
+        ) : (
+          <div>{names.length ? names.join(", ") : "Niemand"}</div>
+        )}
+      </div>
+      <div>
+        <div className={label}>Erstellt</div>
+        <div>
+          {task.createdBy ? nameOf(task.createdBy) : "Unbekannt"}
+          {created ? <span className="font-num text-[12px] text-[#6b727c]"> · {created}</span> : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function TaskRow({
   task,
   today,
+  people,
+  me,
+  canAssign,
   onToggle,
   onRemove,
+  onAssign,
 }: {
   task: Task;
   today: Date;
+  people: TaskPerson[];
+  me: string | null;
+  canAssign: boolean;
   onToggle: () => void;
   onRemove?: () => void;
+  onAssign: (assignees: string[]) => void;
 }) {
+  const [open, setOpen] = useState(false);
   const done = !!task.doneAt;
   const due = done ? "" : dueText(task, today);
   // Aus einem anderen Bereich: erledigt wird dort, hier nur der Weg dahin.
@@ -94,23 +220,31 @@ function TaskRow({
     );
   }
   return (
+    <div className={cn(!done && "border-t-[0.5px] border-[#c1c3c9]")}>
     <div
       className={cn(
         "flex gap-3",
-        done
-          ? "items-center py-1.5 text-[#6b727c]"
-          : "items-start border-t-[0.5px] border-[#c1c3c9] py-2.5",
+        done ? "items-center py-1.5 text-[#6b727c]" : "items-start py-2.5",
       )}
     >
+      {/* Abhaken nur über das Kästchen; ein Klick auf die Zeile öffnet die Details. */}
       <Choice
         checked={done}
         onChange={onToggle}
-        label={task.title}
-        className={cn(
-          "min-w-0 flex-1 text-[15px] leading-5",
-          done && "[&_span]:text-[#6b727c] [&_span]:line-through",
-        )}
+        aria-label={done ? `„${task.title}“ wieder öffnen` : `„${task.title}“ abhaken`}
+        className="flex-none"
       />
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className={cn(
+          "min-w-0 flex-1 text-left text-[15px] leading-5 hover:text-[var(--knglmrt-pink-100)]",
+          done ? "text-[#6b727c] line-through" : "text-foreground",
+        )}
+      >
+        {task.title}
+      </button>
       {!done && task.priority ? (
         <span
           title={`Priorität: ${PRIORITIES[task.priority].label}`}
@@ -128,11 +262,38 @@ function TaskRow({
           {due}
         </span>
       ) : null}
+      {task.source ? (
+        <span title="Aus einer Mail" className="mt-0.5 flex-none text-[12px] leading-4 text-[#6b727c]">
+          ✉
+        </span>
+      ) : null}
+      <AssigneeBadges ids={task.assignees ?? []} people={people} className="mt-px" />
       {onRemove ? (
         <Button kind="quiet" size="chip" onClick={onRemove}>
           Entfernen
         </Button>
       ) : null}
+      <button
+        type="button"
+        aria-label={open ? "Details zuklappen" : "Details aufklappen"}
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="mt-0.5 flex h-4 w-4 flex-none items-center justify-center hover:bg-[#e4e4e4]"
+      >
+        <span
+          className={cn(
+            "h-[6px] w-[6px] border-b-[1.5px] border-r-[1.5px] border-[#2e3846] transition-transform",
+            open ? "-mb-0.5 rotate-[225deg]" : "-mt-1 rotate-45",
+          )}
+        />
+      </button>
+    </div>
+    {task.origin && !open ? (
+      <div className="-mt-1.5 mb-2 ml-8 text-[12px] text-[#6b727c]">{task.origin}</div>
+    ) : null}
+    {open ? (
+      <TaskDetails task={task} people={people} me={me} canAssign={canAssign} onAssign={onAssign} />
+    ) : null}
     </div>
   );
 }
@@ -141,23 +302,29 @@ function ProjectCard({
   project,
   tasks,
   today,
+  people,
+  me,
   adding,
   onStartAdding,
   onStopAdding,
   onAdd,
   onToggle,
   onRemove,
+  onAssign,
   onDelete,
 }: {
   project: TaskProject;
   tasks: Task[];
   today: Date;
+  people: TaskPerson[];
+  me: string | null;
   adding: boolean;
   onStartAdding: () => void;
   onStopAdding: () => void;
   onAdd: (draft: TaskDraft) => Promise<boolean>;
   onToggle: (task: Task) => void;
   onRemove: (task: Task) => void;
+  onAssign: (task: Task, assignees: string[]) => void;
   /** Liefert erst nach dem Löschen zurück; false bei Fehler. */
   onDelete: () => Promise<boolean>;
 }) {
@@ -212,6 +379,7 @@ function ProjectCard({
                 {showDone ? "Erledigte ausblenden" : "Erledigte zeigen"}
                 <span className="font-num text-[12px] text-[#6b727c]">{done.length}</span>
               </button>
+              {project.virtual ? null : (
               <button
                 type="button"
                 onClick={() => {
@@ -222,13 +390,23 @@ function ProjectCard({
               >
                 Projekt löschen
               </button>
+              )}
             </div>
           ) : null}
         </div>
       </div>
       <div className="flex flex-col px-[18px]">
         {open.map((task) => (
-          <TaskRow key={task.id} task={task} today={today} onToggle={() => onToggle(task)} />
+          <TaskRow
+            key={task.id}
+            task={task}
+            today={today}
+            people={people}
+            me={me}
+            canAssign={!project.virtual && !task.href}
+            onToggle={() => onToggle(task)}
+            onAssign={(assignees) => onAssign(task, assignees)}
+          />
         ))}
         {open.length === 0 ? (
           <p className="m-0 border-t-[0.5px] border-[#c1c3c9] py-2.5 text-[13px] leading-[18px] text-[#6b727c]">
@@ -237,8 +415,8 @@ function ProjectCard({
         ) : null}
       </div>
       <div className="flex flex-col gap-1 px-[18px] pb-3.5 pt-2">
-        {adding ? (
-          <TaskComposer onSubmit={onAdd} onClose={onStopAdding} />
+        {project.virtual ? null : adding ? (
+          <TaskComposer onSubmit={onAdd} onClose={onStopAdding} people={people} me={me} />
         ) : (
           <button
             type="button"
@@ -259,8 +437,12 @@ function ProjectCard({
                 key={task.id}
                 task={task}
                 today={today}
+                people={people}
+                me={me}
+                canAssign={!project.virtual}
                 onToggle={() => onToggle(task)}
-                onRemove={() => onRemove(task)}
+                onRemove={project.virtual ? undefined : () => onRemove(task)}
+                onAssign={(assignees) => onAssign(task, assignees)}
               />
             ))}
           </div>
@@ -303,8 +485,23 @@ function ProjectCard({
   );
 }
 
-export default function TaskRail({ board }: { board: string }) {
+export default function TaskRail({
+  board,
+  variant = "rail",
+  active = true,
+}: {
+  board: string;
+  /** "page": volle Breite ohne Einklappen, für den Aufgabenbereich. */
+  variant?: "rail" | "page";
+  /**
+   * Im Aufgabenbereich bleiben alle Reiter geladen; wird einer wieder
+   * sichtbar, lädt er im Hintergrund neu (z. B. frisch Zugewiesenes).
+   */
+  active?: boolean;
+}) {
   const [data, setData] = useState<TaskBoardData | null>(null);
+  const [people, setPeople] = useState<TaskPerson[]>([]);
+  const [me, setMe] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Auf dem Server null: bis localStorage gelesen ist, steht keine Leiste da.
   const collapsed = useSyncExternalStore(subscribeCollapsed, readCollapsed, () => null);
@@ -333,6 +530,24 @@ export default function TaskRail({ board }: { board: string }) {
     void load();
   }, [load]);
 
+  // Wieder sichtbar geworden: alte Daten stehen sofort da, frische kommen nach.
+  const wasActive = useRef(active);
+  useEffect(() => {
+    if (active && !wasActive.current) void load();
+    wasActive.current = active;
+  }, [active, load]);
+
+  // Personen zum Zuweisen; ohne Liste bleibt das Zuweisen einfach aus.
+  useEffect(() => {
+    loadPeople().then(
+      (result) => {
+        setPeople(result.people);
+        setMe(result.me);
+      },
+      () => setPeople([]),
+    );
+  }, []);
+
   const toggleCollapsed = () => writeCollapsed(!collapsed);
 
   const replaceTask = (task: Task) =>
@@ -351,7 +566,22 @@ export default function TaskRail({ board }: { board: string }) {
         method: "PATCH",
         body: JSON.stringify({ done }),
       });
-      replaceTask(saved);
+      // Eingeblendete Aufgaben behalten ihr Projekt und ihre Herkunft hier.
+      replaceTask({ ...task, ...saved, projectId: task.projectId, origin: task.origin });
+    } catch (saveError) {
+      setError((saveError as Error).message);
+      void load();
+    }
+  };
+
+  const assignTask = async (task: Task, assignees: string[]) => {
+    replaceTask({ ...task, assignees });
+    try {
+      const { task: saved } = await request<{ task: Task }>(`/api/tasks/${task.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ assignees }),
+      });
+      replaceTask({ ...task, ...saved });
     } catch (saveError) {
       setError((saveError as Error).message);
       void load();
@@ -431,6 +661,104 @@ export default function TaskRail({ board }: { board: string }) {
 
   const openCount = data?.tasks.filter((task) => !task.doneAt).length ?? 0;
 
+  const content = (
+    <>
+      {error ? (
+        <p className="m-0 border border-[var(--knglmrt-pink-100)] bg-white px-3 py-2 text-[13px] text-[var(--knglmrt-pink-100)]">
+          {error}
+        </p>
+      ) : null}
+
+      {addingProject ? (
+        <div
+          onKeyDown={(event) => {
+            if (event.key === "Enter") void addProject();
+            if (event.key === "Escape") setAddingProject(false);
+          }}
+          className="flex flex-wrap items-end gap-2.5 border border-black p-3.5"
+        >
+          <Field
+            autoFocus
+            label="Neues Projekt"
+            value={projectDraft}
+            onChange={(event) => setProjectDraft(event.target.value)}
+            className="min-w-[200px] flex-1"
+          />
+          <Button
+            kind="primary"
+            size="chip"
+            loading={creatingProject}
+            onClick={() => void addProject()}
+          >
+            Anlegen
+          </Button>
+          <Button
+            kind="quiet"
+            size="chip"
+            onClick={() => {
+              setAddingProject(false);
+              setProjectDraft("");
+            }}
+          >
+            Abbrechen
+          </Button>
+        </div>
+      ) : null}
+
+      {data ? (
+        <div
+          className={cn(
+            "flex flex-col gap-3.5",
+            variant === "page" && "md:grid md:grid-cols-2 md:items-start 2xl:grid-cols-3",
+          )}
+        >
+          {data.projects.map((project) => (
+            <ProjectCard
+              key={project.id}
+              project={project}
+              tasks={data.tasks.filter((task) => task.projectId === project.id)}
+              today={today}
+              people={people}
+              me={me}
+              adding={addingIn === project.id}
+              onStartAdding={() => {
+                setAddingIn(project.id);
+                setAddingProject(false);
+              }}
+              onStopAdding={() => setAddingIn(null)}
+              onAdd={(draft) => addTask(project.id, draft)}
+              onToggle={(task) => void toggleTask(task)}
+              onRemove={(task) => void removeTask(task)}
+              onAssign={(task, assignees) => void assignTask(task, assignees)}
+              onDelete={() => deleteProject(project)}
+            />
+          ))}
+        </div>
+      ) : !error ? (
+        <p className="m-0 text-[13px] text-[#6b727c]">Lädt …</p>
+      ) : null}
+
+      {data && !addingProject ? (
+        <div className="flex">
+          <Button
+            kind="tertiary"
+            size="chip"
+            onClick={() => {
+              setAddingProject(true);
+              setAddingIn(null);
+            }}
+          >
+            + Projekt anlegen
+          </Button>
+        </div>
+      ) : null}
+    </>
+  );
+
+  if (variant === "page") {
+    return <div className="flex flex-col gap-4">{content}</div>;
+  }
+
   if (collapsed === null) return null;
 
   if (collapsed) {
@@ -470,97 +798,24 @@ export default function TaskRail({ board }: { board: string }) {
             </h2>
             <span className="font-num text-[12px] text-[#6b727c]">{openCount} offen</span>
           </div>
-          <button
-            type="button"
-            aria-label="Aufgaben einklappen"
-            onClick={toggleCollapsed}
-            className="flex h-[30px] w-[30px] items-center justify-center border border-black bg-white hover:bg-[#f3f3f3]"
-          >
-            <Chevron direction="right" />
-          </button>
+          <div className="flex items-center gap-2.5">
+            <Link
+              href={`/admin/aufgaben?board=${encodeURIComponent(board)}`}
+              className="text-[12px] text-[var(--knglmrt-pink-100)] hover:underline"
+            >
+              Alle Aufgaben
+            </Link>
+            <button
+              type="button"
+              aria-label="Aufgaben einklappen"
+              onClick={toggleCollapsed}
+              className="flex h-[30px] w-[30px] items-center justify-center border border-black bg-white hover:bg-[#f3f3f3]"
+            >
+              <Chevron direction="right" />
+            </button>
+          </div>
         </div>
-
-        {error ? (
-          <p className="m-0 border border-[var(--knglmrt-pink-100)] bg-white px-3 py-2 text-[13px] text-[var(--knglmrt-pink-100)]">
-            {error}
-          </p>
-        ) : null}
-
-        {addingProject ? (
-          <div
-            onKeyDown={(event) => {
-              if (event.key === "Enter") void addProject();
-              if (event.key === "Escape") setAddingProject(false);
-            }}
-            className="flex flex-wrap items-end gap-2.5 border border-black p-3.5"
-          >
-            <Field
-              autoFocus
-              label="Neues Projekt"
-              value={projectDraft}
-              onChange={(event) => setProjectDraft(event.target.value)}
-              className="min-w-[200px] flex-1"
-            />
-            <Button
-              kind="primary"
-              size="chip"
-              loading={creatingProject}
-              onClick={() => void addProject()}
-            >
-              Anlegen
-            </Button>
-            <Button
-              kind="quiet"
-              size="chip"
-              onClick={() => {
-                setAddingProject(false);
-                setProjectDraft("");
-              }}
-            >
-              Abbrechen
-            </Button>
-          </div>
-        ) : null}
-
-        {data ? (
-          <div className="flex flex-col gap-3.5">
-            {data.projects.map((project) => (
-              <ProjectCard
-                key={project.id}
-                project={project}
-                tasks={data.tasks.filter((task) => task.projectId === project.id)}
-                today={today}
-                adding={addingIn === project.id}
-                onStartAdding={() => {
-                  setAddingIn(project.id);
-                  setAddingProject(false);
-                }}
-                onStopAdding={() => setAddingIn(null)}
-                onAdd={(draft) => addTask(project.id, draft)}
-                onToggle={(task) => void toggleTask(task)}
-                onRemove={(task) => void removeTask(task)}
-                onDelete={() => deleteProject(project)}
-              />
-            ))}
-          </div>
-        ) : !error ? (
-          <p className="m-0 text-[13px] text-[#6b727c]">Lädt …</p>
-        ) : null}
-
-        {data && !addingProject ? (
-          <div className="flex">
-            <Button
-              kind="tertiary"
-              size="chip"
-              onClick={() => {
-                setAddingProject(true);
-                setAddingIn(null);
-              }}
-            >
-              + Projekt anlegen
-            </Button>
-          </div>
-        ) : null}
+        {content}
       </div>
     </aside>
   );

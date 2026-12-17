@@ -1,6 +1,7 @@
 "use client";
 
-// Eingabe einer neuen Aufgabe: Titel, optional Datum und Priorität als Chips.
+// Eingabe einer neuen Aufgabe: Titel, optional Datum, Priorität und
+// Zuständige als Chips.
 // Enter legt an, Esc schließt erst das offene Popover, dann das Formular.
 import { useCallback, useEffect, useState } from "react";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
@@ -19,7 +20,9 @@ import {
   startOfDay,
   toIsoDate,
 } from "@/lib/tasks/format";
-import type { TaskPriority } from "@/lib/tasks/types";
+import type { TaskPerson, TaskPriority } from "@/lib/tasks/types";
+
+import AssigneePicker from "./AssigneePicker";
 
 export const PRIORITIES: Record<TaskPriority, { label: string; mark: string }> = {
   1: { label: "Hoch", mark: "var(--knglmrt-pink-100)" },
@@ -31,9 +34,10 @@ export type TaskDraft = {
   title: string;
   dueDate: string | null;
   priority: TaskPriority | null;
+  assignees: string[];
 };
 
-type Popover = "date" | "prio" | null;
+type Popover = "date" | "prio" | "assign" | null;
 
 /** Schließt ein offenes Menü, sobald außerhalb von `selector` geklickt wird. */
 export const useCloseOnOutsideClick = (open: boolean, selector: string, close: () => void) =>
@@ -198,14 +202,20 @@ function DueCalendar({
 export default function TaskComposer({
   onSubmit,
   onClose,
+  people = [],
+  me = null,
 }: {
   /** Liefert erst nach dem Speichern zurück; das Formular bleibt danach offen. */
   onSubmit: (draft: TaskDraft) => Promise<boolean>;
   onClose: () => void;
+  /** Personen zum Zuweisen; leer → kein Chip. */
+  people?: TaskPerson[];
+  me?: string | null;
 }) {
   const [title, setTitle] = useState("");
   const [dueDate, setDueDate] = useState<string | null>(null);
   const [priority, setPriority] = useState<TaskPriority | null>(null);
+  const [assignees, setAssignees] = useState<string[]>([]);
   const [popover, setPopover] = useState<Popover>(null);
   const [saving, setSaving] = useState(false);
   const today = startOfDay(new Date());
@@ -217,18 +227,20 @@ export default function TaskComposer({
   const submit = async () => {
     if (!title.trim() || saving) return;
     setSaving(true);
-    const ok = await onSubmit({ title: title.trim(), dueDate, priority });
+    const ok = await onSubmit({ title: title.trim(), dueDate, priority, assignees });
     setSaving(false);
     if (ok) {
       setTitle("");
       setDueDate(null);
       setPriority(null);
+      setAssignees([]);
       setPopover(null);
     }
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Enter" && (event.target as Element).tagName === "INPUT") {
+    const target = event.target as HTMLInputElement;
+    if (event.key === "Enter" && target.tagName === "INPUT" && target.type !== "checkbox") {
       event.preventDefault();
       void submit();
     }
@@ -321,6 +333,38 @@ export default function TaskComposer({
             </div>
           ) : null}
         </div>
+        {people.length ? (
+          <div data-composer-pop className="relative">
+            <Chip
+              active={assignees.length > 0}
+              onClick={() => setPopover(popover === "assign" ? null : "assign")}
+            >
+              <span className="h-[9px] w-[9px] flex-none rounded-full border border-current" />
+              <span>
+                {assignees.length === 0
+                  ? "Zuweisen"
+                  : assignees.length === 1
+                    ? (people.find((person) => person.id === assignees[0])?.name ?? "1 Person")
+                    : `${assignees.length} Personen`}
+              </span>
+              {assignees.length ? (
+                <ClearMark
+                  label="Zuweisung entfernen"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setAssignees([]);
+                    setPopover(null);
+                  }}
+                />
+              ) : null}
+            </Chip>
+            {popover === "assign" ? (
+              <div className={cn(popoverClassName, "w-[240px]")}>
+                <AssigneePicker people={people} me={me} value={assignees} onChange={setAssignees} />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
       <div className="flex justify-end gap-2 border-t-[0.5px] border-[#c1c3c9] pt-2">
         <Button kind="quiet" size="chip" onClick={onClose}>

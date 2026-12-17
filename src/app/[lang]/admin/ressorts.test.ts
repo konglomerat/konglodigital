@@ -19,8 +19,11 @@ const accessWith = (
   })),
 });
 
+// „Aufgaben“ erscheint bei jedem Verwaltungszugang; eigener Test unten.
 const visibleIds = (access: UserAccess | null) =>
-  getVisibleRessorts(access).map((ressort) => ressort.id);
+  getVisibleRessorts(access)
+    .map((ressort) => ressort.id)
+    .filter((id) => id !== "aufgaben");
 
 const visibleChildren = (access: UserAccess, id: Parameters<typeof getRessort>[0]) =>
   (getRessort(id).children ?? [])
@@ -28,6 +31,13 @@ const visibleChildren = (access: UserAccess, id: Parameters<typeof getRessort>[0
     .map((child) => child.label);
 
 describe("Verwaltungsmenü", () => {
+  it("zeigt Aufgaben oben, sobald irgendein Ressort offen ist", () => {
+    expect(getVisibleRessorts(accessWith(["shop", null]))[0]?.id).toBe("aufgaben");
+    expect(getVisibleRessorts(accessWith()).map((ressort) => ressort.id)).toEqual([]);
+    // Einstieg bleibt das eigentliche Ressort.
+    expect(getVerwaltungEntryHref(accessWith(["shop", null]))).toBe("/admin/shop");
+  });
+
   it("zeigt ohne Rolle nichts", () => {
     expect(visibleIds(null)).toEqual([]);
     expect(visibleIds(accessWith())).toEqual([]);
