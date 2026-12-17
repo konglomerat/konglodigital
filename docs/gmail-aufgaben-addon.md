@@ -58,7 +58,7 @@ Weboberfläche (Session):
 - `PATCH /api/tasks/[id]` nimmt `done` und/oder `assignees`
 - `GET /api/tasks/people`: Personen zum Zuweisen
 
-Gmail-Add-on (`Authorization: Bearer TASKS_INBOUND_SECRET` plus Google-Identitäts-Token im Header `X-Google-Id-Token`):
+Gmail-Add-on (`Authorization: Bearer TASKS_INBOUND_SECRET` plus Google-Identitäts-Token im Header `X-Konglo-Id-Token`; Header mit `X-Google-` entfernt Googles UrlFetch vermutlich):
 
 - `GET /api/tasks/inbound/options`: Listen, Projekte, Personen
 - `GET /api/tasks/inbound/status?messageId=`: Aufgaben zu einer Mail

@@ -1,7 +1,7 @@
 // Schnittstelle für das Gmail-Add-on (apps/gmail-addon). Das Add-on schickt
 // ein gemeinsames Geheimnis (TASKS_INBOUND_SECRET) und ein von Google
 // signiertes Identitäts-Token der Person, die geklickt hat (Header
-// X-Google-Id-Token). Die Mailadresse kommt nur aus dem Token — wer das
+// X-Konglo-Id-Token). Die Mailadresse kommt nur aus dem Token — wer das
 // Geheimnis kennt, kann sich trotzdem nicht als jemand anderes ausgeben.
 // Rechte hat nur, wer die Liste auch in der Weboberfläche sehen darf.
 import "server-only";
@@ -39,7 +39,10 @@ export type InboundActor = {
   people: TaskPerson[];
 };
 
-export const IDENTITY_HEADER = "x-google-id-token";
+export const IDENTITY_HEADER = "x-konglo-id-token";
+// Erster Name des Headers. Header mit X-Google-… kommen vermutlich nicht an
+// (Googles UrlFetch entfernt sie); bleibt nur, falls ein Add-on ihn noch schickt.
+const LEGACY_IDENTITY_HEADER = "x-google-id-token";
 
 /** Geheimnis und Google-Token prüfen, dann die klickende Person finden. */
 export const authorizeInbound = async (
@@ -48,7 +51,8 @@ export const authorizeInbound = async (
   if (!validInboundSecret(request.headers.get("authorization"), process.env.TASKS_INBOUND_SECRET)) {
     return { response: inboundError("Unauthorized", 401) };
   }
-  const token = request.headers.get(IDENTITY_HEADER);
+  const token =
+    request.headers.get(IDENTITY_HEADER) ?? request.headers.get(LEGACY_IDENTITY_HEADER);
   if (!token) {
     return { response: inboundError("Identitäts-Token fehlt. Bitte das Add-on aktualisieren.", 401) };
   }

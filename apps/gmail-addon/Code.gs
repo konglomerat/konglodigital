@@ -243,7 +243,7 @@ function api_(method, path, query, payload) {
   const options = {
     method: method,
     muteHttpExceptions: true,
-    headers: { Authorization: 'Bearer ' + cfg.secret, 'X-Google-Id-Token': identityToken },
+    headers: { Authorization: 'Bearer ' + cfg.secret, 'X-Konglo-Id-Token': identityToken },
   };
   if (method !== 'get') {
     options.contentType = 'application/json';

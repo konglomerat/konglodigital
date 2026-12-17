@@ -65,7 +65,7 @@ installiert haben; danach Gmail neu laden.
 ## Schnittstelle
 
 Alle Aufrufe schicken `Authorization: Bearer <KONGLO_SECRET>` und im Header
-`X-Google-Id-Token` das Identitäts-Token aus `ScriptApp.getIdentityToken()`.
+`X-Konglo-Id-Token` das Identitäts-Token aus `ScriptApp.getIdentityToken()`.
 Der Server prüft dessen Signatur bei Google, den Empfänger
 (`TASKS_INBOUND_GOOGLE_CLIENT_ID`) und den Ablauf und nimmt die Mailadresse
 daraus. Wer das Secret kennt, etwa weil er Zugriff auf das Apps-Script-Projekt

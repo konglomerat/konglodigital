@@ -68,7 +68,7 @@ const send = (
     "content-type": "application/json",
   };
   const idToken = identity === undefined ? `test:${as}` : identity;
-  if (idToken) headers["x-google-id-token"] = idToken;
+  if (idToken) headers["x-konglo-id-token"] = idToken;
   return POST(
     new NextRequest("https://konglo.test/api/tasks/inbound", {
       method: "POST",
