@@ -29,6 +29,7 @@ export const withAssignedTasks = async (
     priority: task.priority,
     doneAt: task.doneAt,
     createdAt: task.createdAt,
+    createdBy: task.createdBy,
     notes: task.notes,
     source: task.source,
     assignees: task.assignees,

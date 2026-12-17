@@ -37,13 +37,14 @@ const mapTask = (row: Row): Task => ({
   priority: (row.priority as TaskPriority | null) ?? null,
   doneAt: (row.done_at as string | null) ?? null,
   createdAt: String(row.created_at),
+  createdBy: text(row.created_by),
   notes: text(row.notes),
   source: mapSource(row),
   assignees: ((row.task_assignees as Row[] | null) ?? []).map((entry) => String(entry.user_id)),
 });
 
 const TASK_COLUMNS =
-  "id, project_id, title, due_date, priority, done_at, created_at, notes, " +
+  "id, project_id, title, due_date, priority, done_at, created_at, created_by, notes, " +
   "source_kind, source_from, source_subject, source_snippet, source_date, source_message_id, " +
   "task_assignees(user_id)";
 
@@ -313,6 +314,23 @@ export const findTaskByMessage = async (projectId: string, messageId: string) =>
   return data ? mapTask(data as unknown as Row) : null;
 };
 
-/** Offene Aufgaben, die der Person zugewiesen sind — für den Zähler im Menü. */
-export const countOpenAssignedTasks = async (userId: string) =>
-  (await listAssignedTasks(userId)).filter((task) => !task.doneAt).length;
+/**
+ * Zähler am Menüpunkt „Aufgaben“: offene Aufgaben der persönlichen Liste
+ * (`personalBoard`, also user:<id>) plus offene zugewiesene aus anderen
+ * Listen. Jede Aufgabe zählt einmal, auch wenn sie in der eigenen Liste steht
+ * und zugewiesen ist.
+ */
+export const countOpenPersonalTasks = async (userId: string, personalBoard: string) => {
+  const [own, assigned] = await Promise.all([
+    createSupabaseAdminClient()
+      .from("tasks")
+      .select("id, task_projects!inner(board)")
+      .eq("task_projects.board", personalBoard)
+      .is("done_at", null),
+    listAssignedTasks(userId),
+  ]);
+  if (own.error) throw own.error;
+  const ids = new Set((own.data ?? []).map((row) => String(row.id)));
+  for (const task of assigned) if (!task.doneAt) ids.add(task.id);
+  return ids.size;
+};

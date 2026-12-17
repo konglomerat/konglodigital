@@ -31,6 +31,8 @@ export type Task = {
   priority: TaskPriority | null;
   doneAt: string | null;
   createdAt: string;
+  /** User-ID der Person, die die Aufgabe angelegt hat (ältere Aufgaben: null). */
+  createdBy?: string | null;
   notes?: string | null;
   source?: TaskEmailSource | null;
   /** User-IDs der zuständigen Personen. */

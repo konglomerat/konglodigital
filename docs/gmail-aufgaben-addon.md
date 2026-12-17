@@ -17,7 +17,8 @@ eigenen Postfach. Nur Mails, die jemand bewusst markiert, werden zu Aufgaben.
 | Ort im Tool | Neuer Menüpunkt **Aufgaben** ganz oben in der Verwaltung, mit Reitern **Persönlich · Vorstand · Buchhaltung**, je nach Rechten |
 | Persönliche Listen | Für jede Person mit Verwaltungszugang (mindestens ein Ressort offen). Nur sie selbst sieht ihre Liste, auch Admins nicht, auch nicht in der Rechte-Vorschau |
 | Zuweisen | Beliebig viele Personen pro Aufgabe, nur Personen mit Verwaltungszugang. Hakt eine ab, ist die Aufgabe für alle erledigt |
-| Zugewiesene Aufgaben | Bleiben in ihrer Liste und erscheinen zusätzlich unter „Persönlich → Mir zugewiesen“. Zähler am Menüpunkt |
+| Zugewiesene Aufgaben | Bleiben in ihrer Liste und erscheinen zusätzlich unter „Persönlich → Mir zugewiesen“ |
+| Zähler am Menüpunkt | Offene Aufgaben der persönlichen Liste plus offene zugewiesene, jede einmal |
 | Seitenleisten in Vorstand/Buchhaltung | Bleiben als Schnellansicht, mit Link „Alle Aufgaben“ |
 | Gmail-Label | **Kein** Label. Das bräuchte die Berechtigung „alle Mails lesen und ändern“, die abschreckt |
 | Titel | Der Betreff der Mail, kein eigenes Feld |
@@ -72,10 +73,10 @@ Verwaltungszugang gehören, und es gelten dessen Rechte.
 - `src/app/[lang]/admin/aufgaben/page.tsx`: Reiter je Liste, darunter
   `TaskRail` mit `variant="page"`. Die Projekte stehen als Karten im Raster.
 - `TaskRail`: Briefsymbol und Namenskreise an der Aufgabe. Aufklappen zeigt
-  Mail (Von, Betreff, Datum, Auszug, „In Gmail öffnen“), Notiz und Zuständige,
+  Mail (Von, Betreff, Datum, Auszug, „In Gmail öffnen“), Notiz, Zuständige und wer sie wann erstellt hat. Abhaken nur über das Kästchen, ein Klick auf die Zeile öffnet die Details. Zuständige
   die sich dort auch ändern lassen.
 - `TaskComposer`: Chip „Zuweisen“
-- Menü: Zahl offener, mir zugewiesener Aufgaben am Punkt „Aufgaben“
+- Menü: Zahl offener persönlicher Aufgaben samt mir zugewiesenen am Punkt „Aufgaben“ (jede einmal gezählt)
 
 Link zur Mail: `https://mail.google.com/mail/u/0/#search/rfc822msgid:<Message-ID>`.
 Er findet die Mail in jedem Postfach, das eine Kopie hat. Das ist bei

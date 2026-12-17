@@ -53,6 +53,19 @@ const request = async <T,>(url: string, init?: RequestInit): Promise<T> => {
   return body as T;
 };
 
+// Personen zum Zuweisen: einmal je Seitenaufruf geladen und von allen Listen
+// geteilt — die Abfrage geht über alle Konten und ist langsam.
+let peopleRequest: Promise<{ people: TaskPerson[]; me: string }> | null = null;
+const loadPeople = () => {
+  peopleRequest ??= request<{ people: TaskPerson[]; me: string }>("/api/tasks/people").catch(
+    (error: unknown) => {
+      peopleRequest = null;
+      throw error;
+    },
+  );
+  return peopleRequest;
+};
+
 function Chevron({ direction }: { direction: "left" | "right" }) {
   return (
     <span
@@ -93,9 +106,9 @@ function TaskDetails({
 }) {
   const [editing, setEditing] = useState(false);
   const assignees = task.assignees ?? [];
-  const names = assignees.map(
-    (id) => people.find((person) => person.id === id)?.name ?? "Unbekannt",
-  );
+  const nameOf = (id: string) => people.find((person) => person.id === id)?.name ?? "Unbekannt";
+  const names = assignees.map(nameOf);
+  const created = formatMailDate(task.createdAt);
   const label = "text-[10px] font-bold uppercase tracking-[.08em] text-[#6b727c]";
   return (
     <div className="mb-2.5 ml-8 flex flex-col gap-2.5 border-l-2 border-[#c1c3c9] pl-3 text-[13px] leading-[18px] text-[#2e3846]">
@@ -157,6 +170,13 @@ function TaskDetails({
           <div>{names.length ? names.join(", ") : "Niemand"}</div>
         )}
       </div>
+      <div>
+        <div className={label}>Erstellt</div>
+        <div>
+          {task.createdBy ? nameOf(task.createdBy) : "Unbekannt"}
+          {created ? <span className="font-num text-[12px] text-[#6b727c]"> · {created}</span> : null}
+        </div>
+      </div>
     </div>
   );
 }
@@ -199,7 +219,6 @@ function TaskRow({
       </Link>
     );
   }
-  const hasDetails = !!(task.source || task.notes || task.origin || canAssign || task.assignees?.length);
   return (
     <div className={cn(!done && "border-t-[0.5px] border-[#c1c3c9]")}>
     <div
@@ -208,15 +227,24 @@ function TaskRow({
         done ? "items-center py-1.5 text-[#6b727c]" : "items-start py-2.5",
       )}
     >
+      {/* Abhaken nur über das Kästchen; ein Klick auf die Zeile öffnet die Details. */}
       <Choice
         checked={done}
         onChange={onToggle}
-        label={task.title}
-        className={cn(
-          "min-w-0 flex-1 text-[15px] leading-5",
-          done && "[&_span]:text-[#6b727c] [&_span]:line-through",
-        )}
+        aria-label={done ? `„${task.title}“ wieder öffnen` : `„${task.title}“ abhaken`}
+        className="flex-none"
       />
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className={cn(
+          "min-w-0 flex-1 text-left text-[15px] leading-5 hover:text-[var(--knglmrt-pink-100)]",
+          done ? "text-[#6b727c] line-through" : "text-foreground",
+        )}
+      >
+        {task.title}
+      </button>
       {!done && task.priority ? (
         <span
           title={`Priorität: ${PRIORITIES[task.priority].label}`}
@@ -245,22 +273,20 @@ function TaskRow({
           Entfernen
         </Button>
       ) : null}
-      {hasDetails ? (
-        <button
-          type="button"
-          aria-label={open ? "Details zuklappen" : "Details aufklappen"}
-          aria-expanded={open}
-          onClick={() => setOpen((value) => !value)}
-          className="mt-0.5 flex h-4 w-4 flex-none items-center justify-center hover:bg-[#e4e4e4]"
-        >
-          <span
-            className={cn(
-              "h-[6px] w-[6px] border-b-[1.5px] border-r-[1.5px] border-[#2e3846] transition-transform",
-              open ? "-mb-0.5 rotate-[225deg]" : "-mt-1 rotate-45",
-            )}
-          />
-        </button>
-      ) : null}
+      <button
+        type="button"
+        aria-label={open ? "Details zuklappen" : "Details aufklappen"}
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="mt-0.5 flex h-4 w-4 flex-none items-center justify-center hover:bg-[#e4e4e4]"
+      >
+        <span
+          className={cn(
+            "h-[6px] w-[6px] border-b-[1.5px] border-r-[1.5px] border-[#2e3846] transition-transform",
+            open ? "-mb-0.5 rotate-[225deg]" : "-mt-1 rotate-45",
+          )}
+        />
+      </button>
     </div>
     {task.origin && !open ? (
       <div className="-mt-1.5 mb-2 ml-8 text-[12px] text-[#6b727c]">{task.origin}</div>
@@ -462,10 +488,16 @@ function ProjectCard({
 export default function TaskRail({
   board,
   variant = "rail",
+  active = true,
 }: {
   board: string;
   /** "page": volle Breite ohne Einklappen, für den Aufgabenbereich. */
   variant?: "rail" | "page";
+  /**
+   * Im Aufgabenbereich bleiben alle Reiter geladen; wird einer wieder
+   * sichtbar, lädt er im Hintergrund neu (z. B. frisch Zugewiesenes).
+   */
+  active?: boolean;
 }) {
   const [data, setData] = useState<TaskBoardData | null>(null);
   const [people, setPeople] = useState<TaskPerson[]>([]);
@@ -498,9 +530,16 @@ export default function TaskRail({
     void load();
   }, [load]);
 
+  // Wieder sichtbar geworden: alte Daten stehen sofort da, frische kommen nach.
+  const wasActive = useRef(active);
+  useEffect(() => {
+    if (active && !wasActive.current) void load();
+    wasActive.current = active;
+  }, [active, load]);
+
   // Personen zum Zuweisen; ohne Liste bleibt das Zuweisen einfach aus.
   useEffect(() => {
-    request<{ people: TaskPerson[]; me: string }>("/api/tasks/people").then(
+    loadPeople().then(
       (result) => {
         setPeople(result.people);
         setMe(result.me);
