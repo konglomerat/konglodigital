@@ -19,7 +19,7 @@ Es setzt keine Labels und ändert nichts im Postfach.
 
 ## Voraussetzungen
 
-- Auf dem Server ist `TASKS_INBOUND_SECRET` gesetzt (mindestens 32 Zeichen, siehe `.env.example`).
+- Auf dem Server ist `TASKS_INBOUND_SECRET` gesetzt (mindestens 32 Zeichen, z. B. `openssl rand -hex 32`).
 - Auf dem Server ist `TASKS_INBOUND_GOOGLE_CLIENT_ID` gesetzt, siehe „Client-ID eintragen“.
 - Die Migration `supabase/migrations/20261216120000_tasks_email_assignees.sql` ist eingespielt.
 - Wer das Add-on nutzt, hat in konglodigital ein Konto **mit derselben Mailadresse
@@ -33,8 +33,7 @@ Es setzt keine Labels und ändert nichts im Postfach.
    an einer Person hängt.
 2. **Projekteinstellungen** → „Manifestdatei appsscript.json im Editor anzeigen“ aktivieren.
 3. Inhalt von `appsscript.json` und `Code.gs` aus diesem Ordner in den Editor
-   kopieren und speichern. Alternativ mit [clasp](https://github.com/google/clasp):
-   `.clasp.json.example` nach `.clasp.json` kopieren, Script-ID eintragen, `npx @google/clasp push`.
+   kopieren und speichern.
 4. **Projekteinstellungen → Script-Properties** anlegen:
    - `KONGLO_BASE_URL`: die Adresse von konglodigital, ohne `/` am Ende
    - `KONGLO_SECRET`: derselbe Wert wie `TASKS_INBOUND_SECRET` auf dem Server
@@ -59,9 +58,9 @@ bestätigen. Für einen kleinen Kreis ist keine Prüfung durch Google nötig.
 
 ## Ändern
 
-Code hier im Repo ändern und in das Apps-Script-Projekt übernehmen (kopieren
-oder `clasp push`). Bei Testbereitstellungen reicht dann Speichern und Gmail
-neu laden.
+Code hier im Repo ändern und in das Apps-Script-Projekt kopieren. Bei
+Testbereitstellungen ist Speichern sofort für alle live, die das Add-on
+installiert haben; danach Gmail neu laden.
 
 ## Schnittstelle
 
