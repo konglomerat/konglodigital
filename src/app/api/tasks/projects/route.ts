@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 import { createProject } from "@/lib/tasks/store";
+import { isProjectColor } from "@/lib/tasks/types";
 
 import { authorizeBoard, errorResponse } from "../auth";
 
@@ -17,7 +18,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Name fehlt." }, { status: 400 });
   }
   try {
-    return NextResponse.json({ project: await createProject(auth.board, name) });
+    return NextResponse.json({ project: await createProject(auth.board, name, isProjectColor(body?.color) ? body.color : null) });
   } catch (error) {
     // 23505: Projekt mit dem Namen gibt es in diesem Board schon.
     if (error && typeof error === "object" && "code" in error && error.code === "23505") {

@@ -3,7 +3,7 @@
 // Aufgabenleiste rechts in der Verwaltung: Projekte als Karten, darin die
 // offenen Aufgaben, Erledigte auf Wunsch. Für jedes Board gleich — welches,
 // sagt `board` (src/lib/tasks/boards.ts). Einklappen merkt sich der Browser.
-// Mit variant="page" dieselben Karten in voller Breite für /admin/aufgaben.
+// Die Seite /admin/aufgaben zeigt dieselben Listen als Lanes (TaskLanes).
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
@@ -15,6 +15,7 @@ import { cn } from "@/components/knglmrt/FieldShell";
 import { compareOpenTasks, dueText, isOverdue, startOfDay } from "@/lib/tasks/format";
 import type { Task, TaskBoardData, TaskPerson, TaskProject } from "@/lib/tasks/types";
 
+import { formatDateTime, gmailUrl, loadPeople, request } from "./api";
 import AssigneePicker, { AssigneeBadges } from "./AssigneePicker";
 import TaskComposer, { PRIORITIES, type TaskDraft, useCloseOnOutsideClick } from "./TaskComposer";
 
@@ -43,29 +44,6 @@ const subscribeCollapsed = (onChange: () => void) => {
   return () => window.removeEventListener(COLLAPSED_KEY, onChange);
 };
 
-const request = async <T,>(url: string, init?: RequestInit): Promise<T> => {
-  const response = await fetch(url, {
-    ...init,
-    headers: init?.body ? { "Content-Type": "application/json" } : undefined,
-  });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error ?? "Das hat nicht geklappt.");
-  return body as T;
-};
-
-// Personen zum Zuweisen: einmal je Seitenaufruf geladen und von allen Listen
-// geteilt — die Abfrage geht über alle Konten und ist langsam.
-let peopleRequest: Promise<{ people: TaskPerson[]; me: string }> | null = null;
-const loadPeople = () => {
-  peopleRequest ??= request<{ people: TaskPerson[]; me: string }>("/api/tasks/people").catch(
-    (error: unknown) => {
-      peopleRequest = null;
-      throw error;
-    },
-  );
-  return peopleRequest;
-};
-
 function Chevron({ direction }: { direction: "left" | "right" }) {
   return (
     <span
@@ -79,17 +57,7 @@ function Chevron({ direction }: { direction: "left" | "right" }) {
   );
 }
 
-/** Suche nach der Mail in Gmail — findet sie in jedem Postfach mit einer Kopie. */
-const gmailUrl = (messageId: string) =>
-  `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(`rfc822msgid:${messageId}`)}`;
-
-const formatMailDate = (value: string | null) => {
-  if (!value) return "";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? ""
-    : date.toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
-};
+const formatMailDate = formatDateTime;
 
 function TaskDetails({
   task,
@@ -485,20 +453,7 @@ function ProjectCard({
   );
 }
 
-export default function TaskRail({
-  board,
-  variant = "rail",
-  active = true,
-}: {
-  board: string;
-  /** "page": volle Breite ohne Einklappen, für den Aufgabenbereich. */
-  variant?: "rail" | "page";
-  /**
-   * Im Aufgabenbereich bleiben alle Reiter geladen; wird einer wieder
-   * sichtbar, lädt er im Hintergrund neu (z. B. frisch Zugewiesenes).
-   */
-  active?: boolean;
-}) {
+export default function TaskRail({ board }: { board: string }) {
   const [data, setData] = useState<TaskBoardData | null>(null);
   const [people, setPeople] = useState<TaskPerson[]>([]);
   const [me, setMe] = useState<string | null>(null);
@@ -529,13 +484,6 @@ export default function TaskRail({
   useEffect(() => {
     void load();
   }, [load]);
-
-  // Wieder sichtbar geworden: alte Daten stehen sofort da, frische kommen nach.
-  const wasActive = useRef(active);
-  useEffect(() => {
-    if (active && !wasActive.current) void load();
-    wasActive.current = active;
-  }, [active, load]);
 
   // Personen zum Zuweisen; ohne Liste bleibt das Zuweisen einfach aus.
   useEffect(() => {
@@ -645,6 +593,7 @@ export default function TaskRail({
       setData((current) =>
         current
           ? {
+              ...current,
               projects: current.projects.filter((entry) => entry.id !== project.id),
               tasks: current.tasks.filter((task) => task.projectId !== project.id),
             }
@@ -706,12 +655,7 @@ export default function TaskRail({
       ) : null}
 
       {data ? (
-        <div
-          className={cn(
-            "flex flex-col gap-3.5",
-            variant === "page" && "md:grid md:grid-cols-2 md:items-start 2xl:grid-cols-3",
-          )}
-        >
+        <div className="flex flex-col gap-3.5">
           {data.projects.map((project) => (
             <ProjectCard
               key={project.id}
@@ -754,10 +698,6 @@ export default function TaskRail({
       ) : null}
     </>
   );
-
-  if (variant === "page") {
-    return <div className="flex flex-col gap-4">{content}</div>;
-  }
 
   if (collapsed === null) return null;
 

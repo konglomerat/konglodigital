@@ -1,13 +1,13 @@
 "use client";
 
-// Reiter im Aufgabenbereich. Alle Listen laden beim Öffnen einmal und bleiben
+// Reiter im Aufgabenbereich, je Liste eine Lanes-Ansicht. Alle Listen laden beim Öffnen einmal und bleiben
 // stehen; ein Reiterwechsel blendet nur um und ändert ?board= per
 // history.pushState (ohne Server-Anfrage, Zurück-Taste geht trotzdem). Beim
 // Zurückkehren auf einen Reiter frischt die Liste im Hintergrund auf.
 import { useSearchParams } from "next/navigation";
 
 import { cn } from "@/components/knglmrt/FieldShell";
-import TaskRail from "@/components/tasks/TaskRail";
+import TaskLanes from "@/components/tasks/TaskLanes";
 
 export default function TaskBoardTabs({
   boards,
@@ -38,7 +38,7 @@ export default function TaskBoardTabs({
               if (board.id !== active) window.history.pushState(null, "", hrefFor(board.id));
             }}
             className={cn(
-              "-mb-px border border-b-0 px-4 py-2 text-[15px] leading-5",
+              "-mb-px border border-b-0 px-4 py-2 text-[length:var(--ui-size-nav)] leading-6",
               board.id === active
                 ? "border-black bg-white font-bold text-black"
                 : "border-transparent text-[#6b727c] hover:text-[var(--knglmrt-pink-100)]",
@@ -50,7 +50,7 @@ export default function TaskBoardTabs({
       </nav>
       {boards.map((board) => (
         <div key={board.id} hidden={board.id !== active}>
-          <TaskRail board={board.id} variant="page" active={board.id === active} />
+          <TaskLanes board={board.id} active={board.id === active} />
         </div>
       ))}
     </>
