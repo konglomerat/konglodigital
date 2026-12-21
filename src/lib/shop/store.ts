@@ -23,12 +23,22 @@ const ORDERS = "shop_orders";
 const WAITLIST = "shop_waitlist";
 const COUPONS = "shop_coupons";
 
-/** Bestellungen in diesen Status belegen Bestand und Gutscheine. */
+/** Bestellungen in diesen Status belegen Gutscheine. */
 const ACTIVE_ORDER_STATUSES: ShopOrderStatus[] = [
   "awaiting_payment",
   "paid",
   "ready",
   "picked_up",
+];
+
+/**
+ * Bestellungen in diesen Status belegen Bestand. Abgeholte Ware ist schon aus
+ * dem Lager; der CMS-Bestand ist, was noch im Regal liegt.
+ */
+const STOCK_ORDER_STATUSES: ShopOrderStatus[] = [
+  "awaiting_payment",
+  "paid",
+  "ready",
 ];
 
 const mapOrder = (row: Record<string, unknown>): ShopOrder => ({
@@ -315,7 +325,7 @@ export const loadReservedQuantities = async () => {
   const { data, error } = await createSupabaseAdminClient()
     .from(ORDERS)
     .select("items")
-    .in("status", ACTIVE_ORDER_STATUSES);
+    .in("status", STOCK_ORDER_STATUSES);
   if (error) throw error;
   const reserved = new Map<string, number>();
   for (const row of data ?? []) {
