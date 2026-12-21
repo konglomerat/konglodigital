@@ -5,6 +5,7 @@
 import "server-only";
 
 import { boardLabel } from "./boards";
+import { laneForForeignTask } from "./lane-order";
 import { ensureProject, listAssignedTasks } from "./store";
 import type { Task, TaskBoardData } from "./types";
 
@@ -29,6 +30,10 @@ export const withAssignedTasks = async (
     priority: task.priority,
     doneAt: task.doneAt,
     createdAt: task.createdAt,
+    // In die Lane gleichen Namens der persönlichen Liste; die eigene Lane
+    // gehört zu einer anderen Liste.
+    laneId: laneForForeignTask(task, data.lanes),
+    lanePosition: null,
     createdBy: task.createdBy,
     notes: task.notes,
     source: task.source,
@@ -36,6 +41,7 @@ export const withAssignedTasks = async (
     origin: `${boardLabel(task.board)} · ${task.projectName}`,
   }));
   return {
+    ...data,
     projects: [
       ...data.projects,
       { id: ASSIGNED_PROJECT_ID, board: boardKey, name: "Mir zugewiesen", position: 999, virtual: true },
