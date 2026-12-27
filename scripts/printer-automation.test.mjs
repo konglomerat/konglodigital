@@ -623,6 +623,95 @@ test('occupied checks wait one, two, then five minutes, including after a worker
   }
 });
 
+test('uncertain retry limits include unsafe empty results and survive persisted legacy verdicts', () => {
+  for (const patch of [{ state: 'uncertain' }, { confidence: 0.94 }, { fullBedVisible: false },
+    { platePresent: false }, { personOrHandVisible: true }]) {
+    const raw = { ...empty, ...patch };
+    assert.equal(decisions.uncertainRetryMinutes(raw), 2);
+    const second = decisions.recordBedVerdict(raw, raw);
+    assert.equal(second.state, 'uncertain');
+    assert.equal(decisions.uncertainRetryMinutes(second), 10);
+    const third = decisions.recordBedVerdict(second, raw);
+    assert.equal(decisions.uncertainRetryMinutes(JSON.parse(JSON.stringify(third))), null);
+    for (const definite of [empty, { ...empty, state: 'occupied' }]) {
+      const next = decisions.recordBedVerdict(second, definite);
+      assert.equal(decisions.uncertainRetryMinutes(next), 0);
+      assert.equal(decisions.uncertainRetryMinutes(decisions.recordBedVerdict(next, raw)), 2);
+    }
+  }
+});
+
+test('limited A1 mini view stops after three checks and waits for manual clearance across restarts', async () => {
+  let time = now, captures = 0, starts = 0, moves = 0, hasMaterial = true, fail = false;
+  const calls = [];
+  const a = { ...automation, printer_id: printer.id, mode: 'armed', phase: 'watching', remaining_runs: 8,
+    last_run_id: 'run', authorized_by: 'admin', revision: 1, clear_since: iso(now - 30_000), last_verdict: empty };
+  const db = {
+    auth: { admin: { getUserById: async () => ({ data: { user: { id: 'admin' } } }) } },
+    rpc: async name => {
+      if (name !== 'claim_printer_automation') { starts++; return { data: false }; }
+      return { data: JSON.parse(JSON.stringify(a)) };
+    },
+    from() {
+      let patch;
+      return { select() { return this; }, neq() { return this; }, eq() { return this; }, gt() { return this; },
+        update(value) { patch = value; return this; },
+        then(resolve) { if (patch) Object.assign(a, patch); resolve({ data: [{ printer_id: printer.id }] }); } };
+    },
+  };
+  const startWorker = () => compile('src/lib/printer-automation/runner.ts', {
+    'node:crypto': { randomUUID }, '@/lib/supabase/admin': { createSupabaseAdminClient: () => db },
+    '@/lib/access/access': accessChecks, '@/lib/access/server': { loadAccessOf: async () => accessForRoles(['admin']) },
+    '@/lib/bambu-cloud': { fetchPrintersFromCloud: async () => [{ ...printer, model: 'A1 mini', statusObservedAt: iso(time),
+      materialInventory: hasMaterial ? materials.parseMaterialInventory(externalReport(), 'A1 mini', iso(time), true) : undefined }] },
+    './decision': decisions, './types': types, './material': materials, './templates': templates, './print-monitor': {},
+    './local-state': { saveLastPrinterPhoto: async () => {} },
+    './bridge': {
+      getBridgeHealth: async () => ({ connected: true, printers: [{ id: printer.id, camera: true, canStart: true, canPosition: true }] }),
+      capturePrinterImage: async () => ({ jpeg: Buffer.from('mock'), hash: String(++captures), capturedAt: iso(time) }),
+      positionForCamera: async () => { moves++; }, dispatchPrint: async () => { starts++; },
+    },
+    './vision': { printerBedVisionModel: () => 'mock', inspectPrinterBed: async (_jpeg, _id, trigger) => {
+      calls.push([trigger, (time - now) / 60_000]);
+      if (fail) throw new Error('incomplete');
+      return { ...empty, state: 'uncertain', confidence: 0.55, fullBedVisible: false, cameraView: 'limitedTravel' };
+    } },
+  }, { Date: class extends Date { static now() { return time; } }, process: { env: { PRINTER_AUTOMATION_LIVE_ENABLED: 'true' } } });
+  let worker = startWorker();
+  const tick = async minutes => {
+    time = now + minutes * 60_000;
+    return (await worker.runAutomationTick())[0].result;
+  };
+  assert.equal(await tick(0), 'checked');
+  assert.equal(a.clear_since, null);
+  assert.equal(await tick(1), 'waiting-uncertain');
+  assert.equal(await tick(2), 'checked');
+  worker = startWorker();
+  hasMaterial = false;
+  assert.equal(await tick(3), 'material-unavailable');
+  hasMaterial = true;
+  for (let minute = 4; minute < 12; minute++) assert.equal(await tick(minute), 'waiting-uncertain');
+  assert.equal(await tick(12), 'checked');
+  assert.match(a.last_message, /Bildprüfung gestoppt/);
+  worker = startWorker();
+  for (let minute = 13; minute < 24 * 60; minute++) assert.equal(await tick(minute), 'waiting-confirmation');
+  assert.deepEqual(calls, [['worker', 0], ['worker', 2], ['worker', 12]]);
+  assert.equal(captures, 3);
+  a.clearance_check = 'pending:run:1';
+  assert.equal(await tick(1440), 'clearance-checked');
+  assert.equal(a.last_verdict.uncertainChecks, 1);
+  assert.equal(await tick(1441), 'waiting-uncertain');
+  assert.equal(calls.at(-1)[0], 'clearance');
+  fail = true;
+  a.clearance_check = 'pending:run:1';
+  assert.equal(await tick(1472), 'failed');
+  assert.equal(await tick(1473), 'waiting');
+  assert.equal(calls.length, 5);
+  assert.equal(starts, 0);
+  assert.equal(moves, 0);
+  assert.equal(a.remaining_runs, 8);
+});
+
 test('optical status never presents old, mismatched or inconclusive photos as currently clear', () => {
   const { photoBedStatus } = compile('src/lib/printer-automation/photo-presentation.ts', { './decision': decisions, './types': types });
   const check = { imageHash: 'hash', capturedAt: iso(now), checkedAt: iso(now), verdict: empty };

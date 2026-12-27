@@ -29,18 +29,36 @@ export function observeIdle(automation: Automation, printer: BambuPrinter | unde
 }
 
 const occupiedDelays = [60_000, 120_000, 300_000];
-function occupiedCheckCount(automation: Automation) {
-  if (automation.last_verdict?.state !== "occupied") return 0;
-  return Math.min(occupiedDelays.length, Math.max(1, automation.last_verdict.occupiedChecks ?? 1));
+const uncertainDelaysInMinutes = [2, 10];
+
+function occupiedCheckCount(previous: Automation["last_verdict"]) {
+  if (previous?.state !== "occupied") return 0;
+  return Math.min(occupiedDelays.length, Math.max(1, previous.occupiedChecks ?? 1));
 }
 
-export function recordBedVerdict(automation: Automation, verdict: BedVerdict) {
-  if (verdict.state !== "occupied") return verdict;
-  return { ...verdict, occupiedChecks: Math.min(occupiedDelays.length, occupiedCheckCount(automation) + 1) };
+function uncertainCheckCount(previous: Automation["last_verdict"]) {
+  if (!previous || previous.state === "occupied" || isClearBed(previous)) return 0;
+  // Rows written before the retry cap have no counter, but already used one inspection.
+  return previous.uncertainChecks ?? 1;
+}
+
+export function recordBedVerdict(previous: Automation["last_verdict"], verdict: BedVerdict): NonNullable<Automation["last_verdict"]> {
+  if (verdict.state === "occupied") {
+    return { ...verdict, occupiedChecks: Math.min(occupiedDelays.length, occupiedCheckCount(previous) + 1) };
+  }
+  if (isClearBed(verdict)) return verdict;
+  // An "empty" label without enough confidence or visibility is inconclusive, too.
+  return { ...verdict, state: "uncertain", uncertainChecks: uncertainCheckCount(previous) + 1 };
+}
+
+// null means the next inspection requires an explicit clearance or a series reset.
+export function uncertainRetryMinutes(verdict: Automation["last_verdict"]): number | null {
+  const count = uncertainCheckCount(verdict);
+  return count ? uncertainDelaysInMinutes[count - 1] ?? null : 0;
 }
 
 export function occupiedCheckDueAt(automation: Automation) {
-  const count = occupiedCheckCount(automation);
+  const count = occupiedCheckCount(automation.last_verdict);
   return count ? Date.parse(automation.last_image_at ?? "") + occupiedDelays[count - 1] : 0;
 }
 
