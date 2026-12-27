@@ -65,10 +65,23 @@ innerhalb einer Serverinstanz zusammengefasst.
 
 Nach aufeinanderfolgenden belegten Aufnahmen wartet der Worker eine, zwei und
 anschließend jeweils fünf Minuten bis zur nächsten regulären Kameraprüfung.
-Leerlauf und Material werden währenddessen weiter geprüft. Eine Abräumbestätigung
-fordert beim nächsten geeigneten Durchlauf direkt eine neue Prüfung an. Ein freier
-oder unklarer Befund beendet die Wartefolge. Vor einem Folgestart sind weiterhin
-zwei unterschiedliche, frische Freiaufnahmen im Abstand von mindestens 20 Sekunden nötig.
+Leerlauf und Material werden währenddessen weiter geprüft.
+
+Bei unklarer Sicht wiederholt der Worker die Bettprüfung frühestens nach zwei
+Minuten und danach noch einmal nach zehn Minuten. Auch ein als frei erkanntes
+Bett mit zu geringer Sicherheit oder unvollständiger Sicht gilt als unklar.
+Nach dem dritten unklaren Bild in Folge stoppt die automatische Bildprüfung.
+Der Zähler bleibt in `last_verdict` auch bei einem Neustart erhalten. Ein
+eindeutig freies oder belegtes Bett beendet die Folge. Nach einer freigegebenen
+Kamerafahrt am A1 mini beginnt die Prüfung aus der neuen Perspektive von vorn.
+
+Zum Fortsetzen zuerst Druckbett und Kamerasicht vor Ort prüfen. Dann in Telegram
+„Drucker geleert“ bestätigen, sofern angeboten, oder die Serie pausieren und
+fortsetzen. Im Testbetrieb die Einstellungen erneut speichern. Eine bestätigte
+Abräumung fordert beim nächsten geeigneten Durchlauf ein neues Bild an.
+Vor einem Folgestart sind weiterhin zwei unterschiedliche, frische Freiaufnahmen
+im Abstand von mindestens 20 Sekunden nötig. „Foto prüfen“ im Dashboard gibt
+keinen Start frei und setzt den Zähler nicht zurück.
 
 Bettprüfung und Fehldruckmonitor senden ihre Analysebilder mit `detail: "low"`,
 auch Logo und aufgehellte Ansicht. Die gespeicherten Kamerafotos behalten ihre

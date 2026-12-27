@@ -5,7 +5,10 @@ import { can } from "@/lib/access/access";
 import { loadAccessOf } from "@/lib/access/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { capturePrinterImage, dispatchPrint, positionForCamera, getBridgeHealth } from "./bridge";
-import { confirmClearBed, isFreshIdle, isFreshPrinterState, normalizePrinterModel, needsCameraPosition, observeIdle, occupiedCheckDueAt, recordBedVerdict } from "./decision";
+import {
+  confirmClearBed, isFreshIdle, isFreshPrinterState, normalizePrinterModel, needsCameraPosition,
+  observeIdle, occupiedCheckDueAt, recordBedVerdict, uncertainRetryMinutes,
+} from "./decision";
 import { notifySeriesClearance } from "./print-monitor";
 import { saveLastPrinterPhoto } from "./local-state";
 import { inspectPrinterBed, printerBedVisionModel } from "./vision";
@@ -13,6 +16,14 @@ import { AUTOMATION_BUCKET, MAX_IMAGE_AGE_MS, type Automation, type PhotoBedChec
 
 import { colorMatches, DEFAULT_MATERIAL, parseMaterialRequirement, selectMaterial } from "./material";
 import { plateMaterial, validatePrintMaterial } from "./templates";
+
+function uncertainMessage(automation: Automation, minutes: number | null) {
+  if (minutes !== null) return `Kamerabild unklar. Nächste Prüfung frühestens ${minutes} Minuten nach der letzten Aufnahme.`;
+  const resume = automation.mode === "observe" ? "Testbetrieb erneut speichern."
+    : automation.last_run_id ? "Abräumen bestätigen oder Serie pausieren und fortsetzen."
+    : "Serie pausieren und fortsetzen.";
+  return `Kamerabild weiter unklar. Automatische Bildprüfung gestoppt. Bitte Druckbett und Kamerasicht prüfen. ${resume}`;
+}
 
 async function inspectFreshBed(printerId: string, trigger: "worker" | "clearance", canPosition = false) {
   const image = await capturePrinterImage(printerId, "worker");
@@ -80,6 +91,10 @@ export async function runAutomationTick() {
     };
     let dispatchReserved = false;
     let reservedId: string | undefined;
+    const retryMinutes = uncertainRetryMinutes(automation.last_verdict);
+    // Keep inconclusive results across gaps in telemetry, but never carry over a clearance.
+    const pendingVerdict = retryMinutes === 0 ? null : automation.last_verdict;
+    let checkingClearance = false;
     try {
       const printer = printers.find(p => p.id === printerId);
       const now = Date.now();
@@ -133,33 +148,44 @@ export async function runAutomationTick() {
       }
       if (Date.parse(automation.camera_settle_until ?? "") > now) return { printerId, result: "camera-settling" };
       if (automation.clearance_check === `pending:${checkKey}` && printer?.status === "idle" && isFreshPrinterState(printer, now)) {
+        checkingClearance = true;
         const { image, verdict } = await inspectFreshBed(printerId, "clearance");
         await save({ clearance_check: `checked:${checkKey}`, idle_since: idle.idleSince,
           last_observed_at: idle.idleSince ? printer.statusObservedAt! : null, clear_since: null,
-          last_image_at: image.capturedAt, last_image_hash: image.hash, last_verdict: verdict,
+          last_image_at: image.capturedAt, last_image_hash: image.hash, last_verdict: recordBedVerdict(null, verdict),
           last_message: `Kameraprüfung nach dem Abräumen: ${verdict.reason}` });
         return { printerId, result: "clearance-checked" };
       }
+      if (retryMinutes === null) {
+        await save({ idle_since: idle.idleSince, last_observed_at: idle.idleSince ? printer!.statusObservedAt! : null,
+          clear_since: null, last_message: uncertainMessage(automation, null) });
+        return { printerId, result: "waiting-confirmation" };
+      }
       if (!idle.ready) {
         await save({ idle_since: idle.idleSince, last_observed_at: isFreshIdle(printer, now) ? printer!.statusObservedAt! : null,
-          clear_since: null, last_verdict: null,
+          clear_since: null, last_verdict: pendingVerdict,
           last_message: idle.idleSince ? "Warte auf 15 Minuten durchgehend beobachteten Leerlauf." : "Warte auf einen aktuellen, fehlerfreien Leerlaufstatus." });
         return { printerId, result: "waiting" };
       }
       const requirement = parseMaterialRequirement(automation.material_requirement ?? DEFAULT_MATERIAL);
       const material = selectMaterial(printer?.materialInventory, requirement, Date.now());
       if (!material.ready) {
-        await save({ clear_since: null, last_verdict: null, last_observed_at: printer!.statusObservedAt!, last_message: material.message });
+        await save({ clear_since: null, last_verdict: pendingVerdict, last_observed_at: printer!.statusObservedAt!, last_message: material.message });
         return { printerId, result: "material-unavailable" };
       }
       const capability = bridge.printers.find(p => p.id === printerId);
       if (!bridge.connected || !capability?.camera) {
-        await save({ clear_since: null, last_verdict: null, last_observed_at: printer!.statusObservedAt!, last_message: "Kamera-Verbindung fehlt. Kein Start möglich." });
+        await save({ clear_since: null, last_verdict: pendingVerdict, last_observed_at: printer!.statusObservedAt!, last_message: "Kamera-Verbindung fehlt. Kein Start möglich." });
         return { printerId, result: "camera-unavailable" };
       }
       if (now < occupiedCheckDueAt(automation)) {
         await save({ last_observed_at: printer!.statusObservedAt!, clear_since: null });
         return { printerId, result: "waiting-occupied" };
+      }
+      if (retryMinutes && now < Date.parse(automation.last_image_at ?? "") + retryMinutes * 60_000) {
+        await save({ last_observed_at: printer!.statusObservedAt!, clear_since: null,
+          last_message: uncertainMessage(automation, retryMinutes) });
+        return { printerId, result: "waiting-uncertain" };
       }
       const canPosition = !!capability.canPosition && automation.mode === "armed" && !automation.series_paused
         && process.env.PRINTER_AUTOMATION_LIVE_ENABLED === "true" && normalizePrinterModel(printer!.model) === "A1MINI"
@@ -185,11 +211,13 @@ export async function runAutomationTick() {
         }
       }
       const clear = confirmClearBed(automation, verdict, image, Date.now());
+      const recorded = recordBedVerdict(automation.last_verdict, verdict);
+      const nextDelay = uncertainRetryMinutes(recorded);
       const saved = await save({ idle_since: idle.idleSince, last_observed_at: printer!.statusObservedAt!,
         clear_since: clear.clearSince, last_image_hash: image.hash, last_image_at: image.capturedAt,
-        last_verdict: recordBedVerdict(automation, verdict),
-        last_message: clear.ready ? "Druckbett zweimal als frei erkannt." : clear.clearSince ? "Erstes freies Bild. Warte auf eine zweite aktuelle Aufnahme." : canPosition && verdict.cameraView === "limitedTravel" && verdict.state === "uncertain"
-          ? `${verdict.reason} Fahrweg verdeckt. ${automation.last_run_id ? "Nach dem Abräumen in Telegram bestätigen." : "Bitte die Platte am Drucker in Kamerasicht bringen."}` : verdict.reason });
+        last_verdict: recorded,
+        last_message: nextDelay !== 0 ? uncertainMessage(automation, nextDelay)
+          : clear.ready ? "Druckbett zweimal als frei erkannt." : clear.clearSince ? "Erstes freies Bild. Warte auf eine zweite aktuelle Aufnahme." : verdict.reason });
       if (!saved || !clear.ready) return { printerId, result: "checked" };
       const { data: templateData, error: templateError } = await db.from("printer_automation_templates").select("*").eq("id", automation.template_id).single();
       if (templateError || !templateData) throw new Error("Template missing");
@@ -243,7 +271,9 @@ export async function runAutomationTick() {
       await save({ last_message: message, ...(receipt === "accepted" ? {} : { mode: "off", phase: "blocked" }) });
       return { printerId, result: receipt };
     } catch {
-      await save({ clear_since: null, last_verdict: null,
+      await save({ clear_since: null, last_verdict: pendingVerdict,
+        // A failed manual inspection must not remain pending and retry on every tick.
+        ...(checkingClearance ? { clearance_check: null } : {}),
         ...(dispatchReserved ? { mode: "off", phase: "blocked" } : { idle_since: null, last_observed_at: null }),
         last_message: dispatchReserved ? "Druckstart unklar. Vor erneutem Aktivieren am Drucker prüfen." : "Prüfung fehlgeschlagen. Kein Druckstart; Leerlaufprüfung beginnt erneut." });
       if (dispatchReserved) await updateRun("unknown", "Verbindung nach Startreservierung unterbrochen. Nicht automatisch erneut senden.", reservedId);
